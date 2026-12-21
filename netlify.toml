@@ -1,0 +1,12 @@
+[build]
+  base = "."
+  command = "npm run build:web"
+  publish = "apps/web/.next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  SRM_DEPLOYMENT_TARGET = "frontend"
+  ALLOW_DEMO_MODE = "false"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

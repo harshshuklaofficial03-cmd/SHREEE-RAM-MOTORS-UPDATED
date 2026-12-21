@@ -1,0 +1,20 @@
+{
+  "name": "@srm/owner-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo \"Owner dashboard setup pending — scaffolded in Phase 4\"",
+    "build": "echo \"Owner dashboard build not configured yet\"",
+    "lint": "echo \"Owner dashboard lint not configured yet\"",
+    "typecheck": "echo \"Owner dashboard typecheck not configured yet\"",
+    "clean": "rimraf node_modules .next"
+  },
+  "dependencies": {
+    "@srm/types": "*",
+    "@srm/validation": "*",
+    "@srm/config": "*"
+  },
+  "devDependencies": {
+    "rimraf": "^6.0.0"
+  }
+}

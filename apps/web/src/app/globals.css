@@ -1,0 +1,138 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-navy: #10243a;
+  --brand-slate: #1e293b;
+  --brand-orange: #ea580c;
+  --brand-orange-hover: #c2410c;
+  --brand-bg: #f5f6f8;
+  --brand-surface: #ffffff;
+  --brand-text: #1f2937;
+  --brand-muted: #64748b;
+  --brand-border: #e2e8f0;
+  --brand-whatsapp: #15803d;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    color: var(--brand-text);
+    background-color: var(--brand-bg);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family:
+      var(--font-manrope, 'Manrope'),
+      var(--font-devanagari, 'Noto Sans Devanagari'),
+      'Manrope',
+      'Noto Sans Devanagari',
+      system-ui,
+      sans-serif;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--brand-orange);
+    outline-offset: 2px;
+  }
+}
+
+/* Visually stable mixed-script rendering for Hindi + English blocks */
+.bilingual-copy {
+  font-size-adjust: from-font;
+  line-height: 1.6;
+}
+
+@supports not (font-size-adjust: from-font) {
+  .bilingual-copy {
+    line-height: 1.65;
+  }
+}
+
+/* Native <dialog> scroll containment & backdrop styling */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(16, 36, 58, 0.58);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Skip link utility */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  background: #10243a;
+  color: #ffffff;
+  padding: 10px 16px;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: top 150ms ease;
+}
+
+.skip-link:focus {
+  top: 16px;
+}
+
+/* Accessible FAQ <details> marker refinement */
+details.srm-faq > summary {
+  list-style: none;
+}
+details.srm-faq > summary::-webkit-details-marker {
+  display: none;
+}
+details.srm-faq[open] .srm-faq-chevron {
+  transform: rotate(180deg);
+}
+
+/* Restrained scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Minimal fade transition respecting reduced motion */
+@keyframes srmFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: srmFadeIn 180ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-fade-in {
+    animation: none;
+  }
+}

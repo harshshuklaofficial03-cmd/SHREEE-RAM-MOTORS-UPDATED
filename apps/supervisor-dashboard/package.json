@@ -1,0 +1,20 @@
+{
+  "name": "@srm/supervisor-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo \"Supervisor dashboard setup pending — scaffolded in Phase 2\"",
+    "build": "echo \"Supervisor dashboard build not configured yet\"",
+    "lint": "echo \"Supervisor dashboard lint not configured yet\"",
+    "typecheck": "echo \"Supervisor dashboard typecheck not configured yet\"",
+    "clean": "rimraf node_modules .next"
+  },
+  "dependencies": {
+    "@srm/types": "*",
+    "@srm/validation": "*",
+    "@srm/config": "*"
+  },
+  "devDependencies": {
+    "rimraf": "^6.0.0"
+  }
+}

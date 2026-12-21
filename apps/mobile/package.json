@@ -1,0 +1,20 @@
+{
+  "name": "@srm/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo \"Mobile app setup pending — run 'npx create-expo-app' in Phase 3\"",
+    "build": "echo \"Mobile build not configured yet\"",
+    "lint": "echo \"Mobile lint not configured yet\"",
+    "typecheck": "echo \"Mobile typecheck not configured yet\"",
+    "clean": "rimraf node_modules .expo"
+  },
+  "dependencies": {
+    "@srm/types": "*",
+    "@srm/validation": "*",
+    "@srm/config": "*"
+  },
+  "devDependencies": {
+    "rimraf": "^6.0.0"
+  }
+}

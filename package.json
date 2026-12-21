@@ -1,0 +1,33 @@
+{
+  "name": "shree-ram-motors",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shree Ram Motors — Automotive Workshop Management Platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "build:web": "npm run build --workspace=@srm/types && npm run build --workspace=@srm/config && npm run build --workspace=@srm/validation && npm run build --workspace=@srm/web",
+    "dev": "turbo run dev",
+    "dev:web": "npm run dev --workspace=@srm/web",
+    "start:web": "npm run start --workspace=@srm/web",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,css}\"",
+    "typecheck": "turbo run typecheck",
+    "clean": "turbo run clean && rimraf node_modules"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0",
+    "prettier": "^3.5.0",
+    "rimraf": "^6.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "packageManager": "npm@11.9.0"
+}
