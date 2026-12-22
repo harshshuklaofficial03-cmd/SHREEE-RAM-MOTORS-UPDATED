@@ -29,27 +29,6 @@ export async function getServerSession(): Promise<SessionPayload | null> {
   if (!session) return null;
 
   try {
-    if (process.env.SRM_DEPLOYMENT_TARGET === 'frontend') {
-      // Frontend SSR must consult the live backend for account status and permissions.
-      const backend = new URL('/api/auth/me', process.env.BACKEND_URL);
-      const response = await fetch(backend, {
-        headers: { Cookie: `${SESSION_COOKIE_NAME}=${token}` },
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!response.ok) return null;
-      const { success, data } = await response.json();
-      if (!success || data?.userId !== session.userId || !['OWNER', 'SUPERVISOR'].includes(data.role)) {
-        return null;
-      }
-      return {
-        ...session,
-        role: data.role,
-        permissions: getEffectivePermissions(data.role, data.permissions),
-      };
-    }
-
     const live = await getLiveUserAuthState(session.userId);
     if (!live.found || !live.isActive) {
       return null;

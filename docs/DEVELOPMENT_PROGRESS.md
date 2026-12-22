@@ -294,3 +294,16 @@ Next steps: confirm that the existing Atlas cluster is active and that Atlas Net
 - Database impact: None (static public assets and client components only).
 - Verification: `npx tsc --noEmit -p apps/web/tsconfig.json` passed (`0` errors), `npm --prefix apps/web run lint` passed (`0` errors), and `npm run build:web` passed (`51/51` static pages + dynamic routes). No git commit or push performed.
 - Next steps: Visually review `/`, `/about`, `/gallery`, and `/contact` in a local browser, then stage and commit changes when ready.
+
+
+## Single full-stack Netlify deployment switch, 23 December 2026
+
+- Switched from split Netlify frontend / Vercel backend to a single full-stack Netlify Next.js deployment.
+- Updated `netlify.toml` (removed `SRM_DEPLOYMENT_TARGET = "frontend"`, kept `NODE_VERSION = "22"`, `ALLOW_DEMO_MODE = "false"`, `command = "npm run build:web"`, `publish = "apps/web/.next"`, `@netlify/plugin-nextjs`).
+- Updated `apps/web/next.config.js` (removed `SRM_DEPLOYMENT_TARGET`, `BACKEND_URL` validation, and `/api/:path*` external rewrites so native Next.js API routes serve directly).
+- Updated `apps/web/src/lib/auth/session.ts` (removed `SRM_DEPLOYMENT_TARGET === 'frontend'` remote `/api/auth/me` fetch; `getServerSession()` now always validates directly against MongoDB via `getLiveUserAuthState`).
+- Updated `apps/web/src/middleware.ts` (removed `BACKEND_URL`, `VERCEL_URL`, and `VERCEL_PROJECT_PRODUCTION_URL` from `TRUSTED_PRODUCTION_HOSTNAMES`, retaining Netlify/site hostnames and Cloudflare preview restriction).
+- Updated `.env.example` for single-host Netlify server-side environment variables (`MONGODB_URI`, `AUTH_SECRET`, `ALLOW_DEMO_MODE=false`) and deleted `apps/web/vercel.json`.
+- Database impact: None (configuration and auth routing only).
+- Verification: `npm run build:web` passed (`51/51` static pages + dynamic APIs & middleware), `apps/web/tests/rbac.test.mjs` passed (`5/5`), and local production server verification passed (`0` errors across all public pages, workshop images, validation APIs, and Admin/Supervisor login/redirect/401 checks). No git commit or push performed.
+- Next steps: Set `MONGODB_URI`, `AUTH_SECRET`, `ALLOW_DEMO_MODE=false`, `NEXT_PUBLIC_SITE_URL`, and `NEXT_PUBLIC_APP_URL` in Netlify environment variables, then commit and push when ready.

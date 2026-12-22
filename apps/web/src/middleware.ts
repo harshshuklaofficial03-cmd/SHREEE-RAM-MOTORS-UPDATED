@@ -30,9 +30,6 @@ const TRUSTED_PRODUCTION_HOSTNAMES = new Set(
     getCanonicalHostname(process.env.NEXT_PUBLIC_SITE_URL),
     getCanonicalHostname(process.env.NEXT_PUBLIC_APP_URL),
     getCanonicalHostname(process.env.URL),
-    getCanonicalHostname(process.env.BACKEND_URL),
-    process.env.VERCEL_URL?.toLowerCase(),
-    process.env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase(),
   ].filter(Boolean),
 );
 
