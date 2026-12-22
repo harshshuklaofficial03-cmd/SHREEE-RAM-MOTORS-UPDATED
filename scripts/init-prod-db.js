@@ -19,6 +19,13 @@ if (typeof dns.setDefaultResultOrder === 'function') {
   dns.setDefaultResultOrder('ipv4first');
 }
 
+if (typeof dns.getServers === 'function' && typeof dns.setServers === 'function') {
+  const servers = dns.getServers();
+  if (servers.length > 0 && servers.every((s) => s === '127.0.0.1' || s === '::1')) {
+    dns.setServers(['1.1.1.1', '8.8.8.8']);
+  }
+}
+
 async function main() {
   const uri = (process.env.PROD_MONGODB_URI || '').trim();
   if (!uri) {
@@ -70,7 +77,7 @@ async function main() {
         email: 'contact@shreerammotors.in',
         operatingHours: 'Mon – Thu, Sat – Sun: 10:00 AM – 06:30 PM',
         fridayNote: 'Friday: Closed (Prior Appointment Only)',
-        gstEnabled: true,
+        gstEnabled: false,
         gstRatePercent: 18,
         gstin: '',
         invoicePrefix: 'INV-2026-',

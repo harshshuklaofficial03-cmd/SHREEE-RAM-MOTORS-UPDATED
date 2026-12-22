@@ -6,19 +6,20 @@ import * as dbModels from '@/lib/db/models';
 
 // Work around Windows Node/c-ares defaulting to loopback 127.0.0.1 for SRV lookups (mongodb+srv://)
 // and prefer IPv4 to avoid Atlas TLS alert 80 on IPv6-first dual-stack networks.
-try {
-  if (typeof dns.setDefaultResultOrder === 'function') {
-    dns.setDefaultResultOrder('ipv4first');
-  }
-  if (typeof dns.getServers === 'function' && typeof dns.setServers === 'function') {
-    const servers = dns.getServers();
-    if (servers.length > 0 && servers.every((s) => s === '127.0.0.1' || s === '::1')) {
+function ensureDnsWorkaround(): void {
+  try {
+    if (typeof dns.setDefaultResultOrder === 'function') {
+      dns.setDefaultResultOrder('ipv4first');
+    }
+    if (typeof dns.setServers === 'function') {
       dns.setServers(['1.1.1.1', '8.8.8.8']);
     }
+  } catch {
+    // Ignore on runtimes without mutable DNS resolver (e.g. Cloudflare workerd)
   }
-} catch {
-  // Ignore on runtimes without mutable DNS resolver (e.g. Cloudflare workerd)
 }
+
+ensureDnsWorkaround();
 
 export const DB_QUERY_TIMEOUT_MS = 8000;
 

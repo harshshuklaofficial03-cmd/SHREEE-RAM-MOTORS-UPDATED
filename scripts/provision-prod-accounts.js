@@ -18,10 +18,18 @@
 
 const crypto = require('crypto');
 const dns = require('dns');
+const readline = require('readline');
 const mongoose = require('mongoose');
 
 if (typeof dns.setDefaultResultOrder === 'function') {
   dns.setDefaultResultOrder('ipv4first');
+}
+
+if (typeof dns.getServers === 'function' && typeof dns.setServers === 'function') {
+  const servers = dns.getServers();
+  if (servers.length > 0 && servers.every((s) => s === '127.0.0.1' || s === '::1')) {
+    dns.setServers(['1.1.1.1', '8.8.8.8']);
+  }
 }
 
 const ACCOUNTS = [
@@ -75,6 +83,19 @@ function verifyPassword(password, storedHash) {
       } catch {
         resolve(false);
       }
+    });
+  });
+}
+
+function promptText(question) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim());
     });
   });
 }
@@ -140,8 +161,30 @@ async function main() {
   for (const acct of ACCOUNTS) {
     const existing = await usersCol.findOne({ email: acct.email });
     if (existing && !allowReset) {
-      console.log(`SKIP: ${acct.email} (${acct.role}) already exists. Pass --reset to rotate password.`);
+      if (!existing.phone || !String(existing.phone).trim()) {
+        const phone = await promptText(`Enter phone number for existing ${acct.email} [${acct.role}]: `);
+        if (!phone) {
+          throw new Error(`Phone number is required for ${acct.email}.`);
+        }
+        await usersCol.updateOne(
+          { email: acct.email },
+          { $set: { phone, updatedAt: new Date() } },
+        );
+        console.log(`PASS: Added phone number for ${acct.email} (${acct.role}) without resetting password.`);
+      } else {
+        console.log(`SKIP: ${acct.email} (${acct.role}) already exists. Pass --reset to rotate password.`);
+      }
       continue;
+    }
+
+    const phoneDefault = existing && existing.phone ? String(existing.phone).trim() : '';
+    const phonePrompt = phoneDefault
+      ? `Enter phone number for ${acct.email} [${acct.role}] (press Enter to keep ${phoneDefault}): `
+      : `Enter phone number for ${acct.email} [${acct.role}]: `;
+    const phoneInput = await promptText(phonePrompt);
+    const phone = phoneInput || phoneDefault;
+    if (!phone) {
+      throw new Error(`Phone number is required for ${acct.email}.`);
     }
 
     const pw = (await promptMasked(`Enter production password for ${acct.email} [${acct.role}] (min 12 chars): `)).trim();
@@ -162,13 +205,14 @@ async function main() {
     if (existing) {
       await usersCol.updateOne(
         { email: acct.email },
-        { $set: { passwordHash, role: acct.role, isActive: true, updatedAt: new Date() } },
+        { $set: { passwordHash, phone, role: acct.role, isActive: true, updatedAt: new Date() } },
       );
-      console.log(`PASS: Updated password hash for ${acct.email} (${acct.role}).`);
+      console.log(`PASS: Updated password hash and phone for ${acct.email} (${acct.role}).`);
     } else {
       await usersCol.insertOne({
         email: acct.email,
         fullName: acct.fullName,
+        phone,
         role: acct.role,
         permissions: acct.permissions,
         isActive: true,
