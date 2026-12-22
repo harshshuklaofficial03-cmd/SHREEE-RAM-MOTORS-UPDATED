@@ -1,6 +1,8 @@
 'use client';
 
 import * as React from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
 import { SRM_BRAND } from '@/lib/brand';
 import {
   MapPin,
@@ -195,6 +197,47 @@ export function ContactClient() {
                     </a>
                   </p>
                 </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
+              <div className="grid grid-cols-2 gap-1 bg-[#10243A]">
+                <div className="relative aspect-[16/10] w-full overflow-hidden">
+                  <Image
+                    src="/images/workshop/workshop-entrance.webp"
+                    alt={
+                      lang === 'hi'
+                        ? 'श्री राम मोटर्स मुख्य प्रवेश द्वार'
+                        : 'Shree Ram Motors main entrance gate on B.B.S. Engineering College Road'
+                    }
+                    fill
+                    loading="lazy"
+                    sizes="(max-width: 1024px) 50vw, 220px"
+                    className="object-cover"
+                  />
+                </div>
+                <div className="relative aspect-[16/10] w-full overflow-hidden">
+                  <Image
+                    src="/images/workshop/customer-lounge-store.webp"
+                    alt={
+                      lang === 'hi'
+                        ? 'श्री राम मोटर्स कस्टमर लाउंज व ऑफिस'
+                        : 'Shree Ram Motors customer lounge and reception desk'
+                    }
+                    fill
+                    loading="lazy"
+                    sizes="(max-width: 1024px) 50vw, 220px"
+                    className="object-cover"
+                  />
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#10243A]">
+                  {lang === 'hi' ? 'प्रवेश द्वार व कस्टमर लाउंज' : 'Workshop Entrance & Customer Lounge'}
+                </span>
+                <Link href="/gallery" className="font-bold text-[#EA580C] hover:underline shrink-0">
+                  {lang === 'hi' ? 'गैलरी देखें' : 'View Gallery'}
+                </Link>
               </div>
             </div>
 

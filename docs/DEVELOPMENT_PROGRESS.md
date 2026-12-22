@@ -283,3 +283,14 @@ Next steps: confirm that the existing Atlas cluster is active and that Atlas Net
 
 - Updated the ignored `apps/web/.env.local` MongoDB URI to the three Atlas hosts and replica-set options supplied by the owner. Preserved the existing private database username and password, explicitly selected `/test`, kept TLS enabled and retained `authSource=admin`. The MongoDB driver parsed the new URI successfully. No credential values were displayed or committed.
 - An authenticated read-only ping failed before authentication. All three Atlas hosts returned `ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR`. No database records or schema were changed. Next steps: verify Atlas Network Access for the actual connecting IP and active cluster, then repeat the ping and require `/api/health` to report 200 and `connected: true`. Restart any running application process or redeploy Vercel with the updated private URI to load the change. The Netlify frontend configuration does not need the database URI.
+
+
+## Authentic workshop photography integration, 23 December 2026
+
+- Processed 12 owner-supplied workshop photographs using `sharp` into 9 deduplicated, privacy-protected, optimized WebP assets in `apps/web/public/images/workshop/` (`workshop-entrance.webp`, `hydraulic-lift-bay.webp`, `workshop-driveway.webp`, `customer-lounge-store.webp`, `service-bay-lift.webp`, `bodywork-repair.webp`, `engine-bay-work.webp`, `customer-parking-yard.webp`, `shaded-service-yard.webp`, 57–140 KB each). Removed duplicate driveway shot and redundant angles, applied natural brightness/contrast/sharpness enhancement, cropped edge UI artifacts/clutter, and blurred all visible vehicle registration plates and identifiable faces.
+- Updated `apps/web/src/lib/gallery-data.ts` with all 9 authentic workshop views (`isOwnerSupplied: true`, bilingual titles/alt/captions, and 3 matching categories: `bays`, `facility`, `repairs`).
+- Updated `apps/web/src/components/public/gallery-client.tsx` with a responsive gallery grid and a native `<dialog>` fullscreen lightbox preview featuring `ArrowLeft`/`ArrowRight` keyboard navigation, prev/next controls, photo counter, and Escape/backdrop light-dismiss.
+- Updated `apps/web/src/components/public/home-client.tsx` (workshop showcase section only, preserving the existing geometric hero design), `apps/web/src/components/public/about-client.tsx` (4-card facility showcase), and `apps/web/src/components/public/contact-client.tsx` (entrance & customer lounge landmark card).
+- Database impact: None (static public assets and client components only).
+- Verification: `npx tsc --noEmit -p apps/web/tsconfig.json` passed (`0` errors), `npm --prefix apps/web run lint` passed (`0` errors), and `npm run build:web` passed (`51/51` static pages + dynamic routes). No git commit or push performed.
+- Next steps: Visually review `/`, `/about`, `/gallery`, and `/contact` in a local browser, then stage and commit changes when ready.

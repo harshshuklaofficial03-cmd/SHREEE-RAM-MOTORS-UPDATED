@@ -1,6 +1,8 @@
 'use client';
 
 import * as React from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
 import { ArrowRight, Check, Clock, MapPin, Navigation } from 'lucide-react';
 import { WORKSHOP_CONFIG } from '@/lib/config';
 import { VERIFIED_BRANDS_LIST } from '@/lib/i18n/public-translations';
@@ -146,6 +148,89 @@ export function AboutClient() {
                   <p className="text-xs text-[#64748B] leading-relaxed">{s.detail}</p>
                 </div>
               </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Authentic Facility Showcase */}
+      <section className="py-12 bg-white border-b border-[#E2E8F0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#EA580C]">
+                {lang === 'hi' ? 'वास्तविक वर्कशॉप झलक' : 'Inside Our Prayagraj Facility'}
+              </p>
+              <h2 className="font-heading text-2xl font-extrabold text-[#10243A] mt-1">
+                {lang === 'hi' ? 'हमारा वर्कशॉप परिसर और सुविधाएं' : 'Our Workshop Bays & Customer Compound'}
+              </h2>
+            </div>
+            <Link
+              href="/gallery"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#10243A] hover:text-[#EA580C] transition-colors"
+            >
+              <span>{lang === 'hi' ? 'पूरी गैलरी देखें' : 'View Full Gallery'}</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                src: '/images/workshop/workshop-entrance.webp',
+                title: lang === 'hi' ? 'मुख्य प्रवेश द्वार' : 'Main Entrance Gate',
+                desc:
+                  lang === 'hi'
+                    ? 'बी.बी.एस. इंजीनियरिंग कॉलेज रोड पर आसान प्रवेश'
+                    : 'Direct access on B.B.S. Engineering College Road',
+              },
+              {
+                src: '/images/workshop/hydraulic-lift-bay.webp',
+                title: lang === 'hi' ? 'हाइड्रोलिक लिफ्ट बे' : '2-Post Hydraulic Lift Bays',
+                desc:
+                  lang === 'hi'
+                    ? 'अंडरबॉडी और सस्पेंशन जांच के लिए कवर्ड शेड'
+                    : 'Covered bays for underbody and suspension care',
+              },
+              {
+                src: '/images/workshop/customer-lounge-store.webp',
+                title: lang === 'hi' ? 'कस्टमर लाउंज व स्टोर' : 'Customer Lounge & Store',
+                desc:
+                  lang === 'hi'
+                    ? 'एस्टीमेट चर्चा, बैठने की व्यवस्था और पार्ट्स स्टोर'
+                    : 'Consultation desk, seating, and in-house parts store',
+              },
+              {
+                src: '/images/workshop/workshop-driveway.webp',
+                title: lang === 'hi' ? 'सुरक्षित पार्किंग परिसर' : 'Guarded Compound & Yard',
+                desc:
+                  lang === 'hi'
+                    ? 'गार्ड रूम सुरक्षा और चौड़ा पक्का ड्राइववे'
+                    : 'Spacious walled compound with dedicated parking',
+              },
+            ].map((photo) => (
+              <Link
+                key={photo.src}
+                href="/gallery"
+                className="group rounded-lg border border-[#E2E8F0] bg-[#F5F6F8] overflow-hidden hover:border-[#EA580C]/60 transition-colors"
+              >
+                <div className="relative aspect-[16/10] w-full bg-[#10243A] overflow-hidden">
+                  <Image
+                    src={photo.src}
+                    alt={photo.title}
+                    fill
+                    loading="lazy"
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                    className="object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                  />
+                </div>
+                <div className="p-3.5 space-y-1">
+                  <h3 className="font-heading text-sm font-bold text-[#10243A] group-hover:text-[#EA580C] transition-colors">
+                    {photo.title}
+                  </h3>
+                  <p className="text-[11px] text-[#64748B] leading-relaxed">{photo.desc}</p>
+                </div>
+              </Link>
             ))}
           </div>
         </div>

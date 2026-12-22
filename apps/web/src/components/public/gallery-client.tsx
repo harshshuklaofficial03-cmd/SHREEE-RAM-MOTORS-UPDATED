@@ -2,27 +2,105 @@
 
 import * as React from 'react';
 import Image from 'next/image';
-import { Maximize2, ArrowRight } from 'lucide-react';
+import { Maximize2, ArrowRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { WORKSHOP_CONFIG } from '@/lib/config';
 import {
   GALLERY_ITEMS,
   GALLERY_CATEGORIES,
-  GalleryItem,
   HAS_GENUINE_WORKSHOP_PHOTOS,
 } from '@/lib/gallery-data';
 import { useLanguage } from '@/components/public/language-context';
 import { Button } from '@/components/ui/button';
-import { Modal } from '@/components/ui/modal';
 
 export function GalleryClient() {
   const { lang, copy } = useLanguage();
   const [activeCategory, setActiveCategory] = React.useState<string>('all');
-  const [selectedPhoto, setSelectedPhoto] = React.useState<GalleryItem | null>(null);
+  const [selectedIndex, setSelectedIndex] = React.useState<number | null>(null);
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
 
-  const filteredItems =
-    activeCategory === 'all'
-      ? GALLERY_ITEMS
-      : GALLERY_ITEMS.filter((item) => item.category === activeCategory);
+  const filteredItems = React.useMemo(
+    () =>
+      activeCategory === 'all'
+        ? GALLERY_ITEMS
+        : GALLERY_ITEMS.filter((item) => item.category === activeCategory),
+    [activeCategory],
+  );
+
+  const selectedPhoto =
+    selectedIndex !== null && filteredItems[selectedIndex] ? filteredItems[selectedIndex] : null;
+
+  const showPrev = React.useCallback(() => {
+    setSelectedIndex((prev) => {
+      if (prev === null || filteredItems.length === 0) return prev;
+      return (prev - 1 + filteredItems.length) % filteredItems.length;
+    });
+  }, [filteredItems.length]);
+
+  const showNext = React.useCallback(() => {
+    setSelectedIndex((prev) => {
+      if (prev === null || filteredItems.length === 0) return prev;
+      return (prev + 1) % filteredItems.length;
+    });
+  }, [filteredItems.length]);
+
+  React.useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (selectedPhoto && !dialog.open) {
+      dialog.showModal();
+    } else if (!selectedPhoto && dialog.open) {
+      dialog.close();
+    }
+  }, [selectedPhoto]);
+
+  React.useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setSelectedIndex(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!dialog.open) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        showPrev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        showNext();
+      }
+    };
+
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => e.target === dialog;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('keydown', handleKeyDown);
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('keydown', handleKeyDown);
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [showPrev, showNext]);
 
   return (
     <div className="flex flex-col bilingual-copy">
@@ -37,8 +115,8 @@ export function GalleryClient() {
           </h1>
           <p className="text-sm text-[#CBD5E1] max-w-2xl leading-relaxed">
             {lang === 'hi'
-              ? 'हाइड्रोलिक लिफ्ट, इंजन डायग्नोस्टिक स्कैनिंग, ब्रेक और AC सर्विस बे की कार्यप्रणाली देखें।'
-              : 'Visual overview of periodic servicing, OBD diagnostic scanning, brake rotor work, battery checks, and AC care.'}
+              ? 'शांतिपुरम, प्रयागराज स्थित श्री राम मोटर्स की हाइड्रोलिक लिफ्ट बे, प्रवेश द्वार, कस्टमर लाउंज और सर्विस यार्ड की वास्तविक झलक।'
+              : 'Authentic views of our covered hydraulic lift bays, main entrance, customer lounge, bodywork area, and compound in Prayagraj.'}
           </p>
         </div>
       </section>
@@ -70,7 +148,10 @@ export function GalleryClient() {
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
-                  onClick={() => setActiveCategory(cat.id)}
+                  onClick={() => {
+                    setSelectedIndex(null);
+                    setActiveCategory(cat.id);
+                  }}
                   className={`px-3.5 min-h-[42px] rounded-md text-xs font-bold whitespace-nowrap border transition-colors flex items-center gap-2 cursor-pointer ${
                     isSelected
                       ? 'bg-[#10243A] text-white border-[#10243A]'
@@ -96,23 +177,28 @@ export function GalleryClient() {
               return (
                 <article
                   key={item.id}
-                  className={`rounded-lg border border-[#E2E8F0] bg-white overflow-hidden flex flex-col ${
+                  className={`rounded-lg border border-[#E2E8F0] bg-white overflow-hidden flex flex-col shadow-sm hover:shadow-md transition-shadow ${
                     isLead ? 'sm:col-span-2 lg:col-span-2' : ''
                   }`}
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedPhoto(item)}
+                    onClick={() => setSelectedIndex(index)}
                     className={`relative w-full bg-[#10243A] overflow-hidden group text-left cursor-pointer ${
                       isLead ? 'aspect-[16/9]' : 'aspect-[16/10]'
                     }`}
-                    aria-label={lang === 'hi' ? `${item.titleHi} देखें` : `View ${item.title}`}
+                    aria-label={
+                      lang === 'hi'
+                        ? `${item.titleHi} को फुलस्क्रीन में देखें`
+                        : `Preview ${item.title} fullscreen`
+                    }
                   >
                     <Image
                       src={item.imageUrl}
                       alt={lang === 'hi' ? item.altHi : item.alt}
                       fill
                       priority={index === 0}
+                      fetchPriority={index === 0 ? 'high' : undefined}
                       loading={index === 0 ? undefined : 'lazy'}
                       sizes={
                         isLead
@@ -141,13 +227,17 @@ export function GalleryClient() {
                     <div className="pt-3 border-t border-[#F1F5F9] flex items-center justify-between text-xs">
                       <button
                         type="button"
-                        onClick={() => setSelectedPhoto(item)}
+                        onClick={() => setSelectedIndex(index)}
                         className="font-bold text-[#10243A] hover:text-[#EA580C] transition-colors cursor-pointer py-1"
                       >
-                        {lang === 'hi' ? 'बड़ा फोटो देखें' : 'Inspect View'}
+                        {lang === 'hi' ? 'फुलस्क्रीन में देखें' : 'Fullscreen Preview'}
                       </button>
                       <Button
-                        href={item.serviceId ? `/book?service=${encodeURIComponent(item.serviceId)}` : '/book'}
+                        href={
+                          item.serviceId
+                            ? `/book?service=${encodeURIComponent(item.serviceId)}`
+                            : '/book'
+                        }
                         variant="ghost"
                         size="sm"
                         className="min-h-[36px] px-2 text-xs text-[#EA580C]"
@@ -164,55 +254,108 @@ export function GalleryClient() {
         </div>
       </section>
 
-      <Modal
-        isOpen={Boolean(selectedPhoto)}
-        onClose={() => setSelectedPhoto(null)}
-        title={selectedPhoto ? (lang === 'hi' ? selectedPhoto.titleHi : selectedPhoto.title) : ''}
-        description={
-          selectedPhoto
-            ? lang === 'hi'
-              ? selectedPhoto.categoryLabelHi
-              : selectedPhoto.categoryLabel
-            : ''
-        }
-        maxWidth="2xl"
+      {/* Fullscreen Lightbox Preview */}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby={titleId}
+        className="w-[100vw] h-[100dvh] max-w-none max-h-none m-0 p-0 bg-[#07111E]/95 text-white border-0 open:flex open:flex-col"
       >
         {selectedPhoto && (
-          <div className="space-y-4">
-            <div className="relative aspect-[16/10] w-full rounded-md overflow-hidden bg-[#10243A] border border-[#E2E8F0]">
-              <Image
-                src={selectedPhoto.imageUrl}
-                alt={lang === 'hi' ? selectedPhoto.altHi : selectedPhoto.alt}
-                fill
-                sizes="(max-width: 768px) 100vw, 720px"
-                className="object-cover"
-              />
-            </div>
-            <p className="text-xs text-[#64748B] leading-relaxed">
-              {lang === 'hi' ? selectedPhoto.captionHi : selectedPhoto.caption}
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2E8F0]">
-              <span className="text-[11px] text-[#64748B]">{WORKSHOP_CONFIG.addressShort}</span>
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => setSelectedPhoto(null)}>
-                  {lang === 'hi' ? 'बंद करें' : 'Close'}
-                </Button>
-                <Button
-                  href={
-                    selectedPhoto.serviceId
-                      ? `/book?service=${encodeURIComponent(selectedPhoto.serviceId)}`
-                      : '/book'
-                  }
-                  variant="accent"
-                  size="sm"
-                >
-                  {copy.nav.book}
-                </Button>
+          <>
+            {/* Top Bar */}
+            <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-white/10 bg-[#0C1B2E]/90 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#FB923C]">
+                  <span>
+                    {lang === 'hi' ? selectedPhoto.categoryLabelHi : selectedPhoto.categoryLabel}
+                  </span>
+                  <span className="text-white/40">•</span>
+                  <span className="text-white/75 tabular-nums">
+                    {(selectedIndex ?? 0) + 1} / {filteredItems.length}
+                  </span>
+                </div>
+                <h2 id={titleId} className="font-heading text-sm sm:text-base font-bold text-white truncate">
+                  {lang === 'hi' ? selectedPhoto.titleHi : selectedPhoto.title}
+                </h2>
               </div>
+
+              <button
+                type="button"
+                onClick={() => dialogRef.current?.close()}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-white/15 bg-white/5 text-white hover:bg-[#EA580C] hover:border-[#EA580C] transition-colors cursor-pointer"
+                aria-label={lang === 'hi' ? 'फुलस्क्रीन बंद करें' : 'Close fullscreen preview'}
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </header>
+
+            {/* Main Viewport Image + Prev/Next Controls */}
+            <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 sm:p-8 select-none">
+              {filteredItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={showPrev}
+                  className="absolute left-2 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#0C1B2E]/85 border border-white/20 text-white hover:bg-[#EA580C] hover:border-[#EA580C] transition-colors cursor-pointer"
+                  aria-label={lang === 'hi' ? 'पिछला फोटो' : 'Previous photo'}
+                >
+                  <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+                </button>
+              )}
+
+              <div className="relative w-full h-full max-w-6xl max-h-[76dvh]">
+                <Image
+                  src={selectedPhoto.imageUrl}
+                  alt={lang === 'hi' ? selectedPhoto.altHi : selectedPhoto.alt}
+                  fill
+                  sizes="100vw"
+                  className="object-contain"
+                />
+              </div>
+
+              {filteredItems.length > 1 && (
+                <button
+                  type="button"
+                  onClick={showNext}
+                  className="absolute right-2 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#0C1B2E]/85 border border-white/20 text-white hover:bg-[#EA580C] hover:border-[#EA580C] transition-colors cursor-pointer"
+                  aria-label={lang === 'hi' ? 'अगला फोटो' : 'Next photo'}
+                >
+                  <ChevronRight className="w-5 h-5" aria-hidden="true" />
+                </button>
+              )}
             </div>
-          </div>
+
+            {/* Footer Caption + Actions */}
+            <footer className="px-4 sm:px-6 py-3.5 border-t border-white/10 bg-[#0C1B2E]/90 shrink-0">
+              <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs text-[#CBD5E1] leading-relaxed max-w-3xl">
+                  {lang === 'hi' ? selectedPhoto.captionHi : selectedPhoto.caption}
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => dialogRef.current?.close()}
+                    className="border-white/20 bg-transparent text-white hover:bg-white/10"
+                  >
+                    {lang === 'hi' ? 'बंद करें' : 'Close'}
+                  </Button>
+                  <Button
+                    href={
+                      selectedPhoto.serviceId
+                        ? `/book?service=${encodeURIComponent(selectedPhoto.serviceId)}`
+                        : '/book'
+                    }
+                    variant="accent"
+                    size="sm"
+                  >
+                    {copy.nav.book}
+                  </Button>
+                </div>
+              </div>
+            </footer>
+          </>
         )}
-      </Modal>
+      </dialog>
     </div>
   );
 }

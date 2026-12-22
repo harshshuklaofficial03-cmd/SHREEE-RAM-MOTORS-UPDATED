@@ -136,3 +136,75 @@ details.srm-faq[open] .srm-faq-chevron {
     animation: none;
   }
 }
+
+/* ── Customer Homepage Architectural Theme & Motion ─────────────────────── */
+.srm-home-blueprint {
+  background-image:
+    linear-gradient(to right, rgba(147, 197, 232, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(147, 197, 232, 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.srm-chamfer-frame {
+  clip-path: polygon(
+    0 18px,
+    18px 0,
+    100% 0,
+    100% calc(100% - 18px),
+    calc(100% - 18px) 100%,
+    0 100%
+  );
+}
+
+@media (min-width: 640px) {
+  .srm-chamfer-frame {
+    clip-path: polygon(
+      0 26px,
+      26px 0,
+      100% 0,
+      100% calc(100% - 26px),
+      calc(100% - 26px) 100%,
+      0 100%
+    );
+  }
+}
+
+@keyframes srmHeroRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes srmScrollReveal {
+  from {
+    opacity: 0.72;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .srm-hero-enter {
+    animation: srmHeroRise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .srm-hero-enter-delayed {
+    animation: srmHeroRise 620ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+  }
+
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .srm-scroll-reveal {
+      animation: srmScrollReveal auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 28%;
+    }
+  }
+}
