@@ -102,7 +102,13 @@ function isBlockedOnPreviewTunnel(pathname: string, method: string): boolean {
     if (pathname === '/api/bookings' && method.toUpperCase() === 'POST') {
       return false;
     }
-    if (['/api/track', '/api/estimate-approval', '/api/invoice-access'].includes(pathname) && method.toUpperCase() === 'POST') {
+    if (pathname === '/api/testimonials' && method.toUpperCase() === 'GET') {
+      return false;
+    }
+    if (
+      ['/api/track', '/api/estimate-approval', '/api/invoice-access', '/api/feedback-access'].includes(pathname) &&
+      method.toUpperCase() === 'POST'
+    ) {
       return false;
     }
     return true;

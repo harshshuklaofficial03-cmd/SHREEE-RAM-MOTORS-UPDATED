@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Activity, RefreshCw } from 'lucide-react';
+import { Activity, RefreshCw, Search } from 'lucide-react';
 import { DashboardPageHeader, FilterBar } from '@/components/dashboard/dashboard-ui';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Select } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -21,12 +21,22 @@ import type { AuditLogEntry } from '@/lib/services/workshop-store';
 export function AuditLogsClient() {
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [roleFilter, setRoleFilter] = useState('ALL');
+  const [category, setCategory] = useState('all');
+  const [query, setQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = roleFilter !== 'ALL' ? `?role=${roleFilter}` : '';
+      const params = new URLSearchParams();
+      if (roleFilter !== 'ALL') params.set('role', roleFilter);
+      if (category !== 'all') params.set('category', category);
+      if (query.trim()) params.set('q', query.trim());
+      if (fromDate) params.set('from', fromDate);
+      if (toDate) params.set('to', toDate);
+      const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/dashboard/audit-logs${qs}`, { cache: 'no-store' });
       const json = await res.json();
       if (res.ok && json.success) {
@@ -35,17 +45,18 @@ export function AuditLogsClient() {
     } finally {
       setLoading(false);
     }
-  }, [roleFilter]);
+  }, [roleFilter, category, query, fromDate, toDate]);
 
   useEffect(() => {
-    loadLogs();
+    const timer = setTimeout(loadLogs, 150);
+    return () => clearTimeout(timer);
   }, [loadLogs]);
 
   return (
     <div className="space-y-5">
       <DashboardPageHeader
-        title="Audit Logs & Manager Activity Monitor"
-        description="Immutable activity stream tracking Manager floor updates, parts issues, billing requests, logins, and Owner changes."
+        title="Audit Logs & Supervisor Activity History"
+        description="Searchable immutable activity stream for purchases, stock movements, estimates, discounts, invoices, and payments."
         badge={<Badge variant="orange">Admin Only</Badge>}
         actions={
           <Button variant="outline" size="sm" onClick={loadLogs}>
@@ -56,15 +67,51 @@ export function AuditLogsClient() {
       />
 
       <FilterBar>
-        <div className="sm:col-span-4">
-          <Select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-            <option value="ALL">All Staff Activity</option>
-            <option value="SUPERVISOR">Manager Activity Only</option>
-            <option value="OWNER">Admin Actions Only</option>
+        <div className="sm:col-span-4 relative">
+          <Search
+            className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2"
+            aria-hidden="true"
+          />
+          <Input
+            placeholder="Search staff, invoice/job card #, or action..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <Select aria-label="Filter by category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="all">All Categories</option>
+            <option value="purchases">Purchases</option>
+            <option value="stock">Stock Movements</option>
+            <option value="estimates">Estimates</option>
+            <option value="discounts">Discounts</option>
+            <option value="invoices">Invoices</option>
+            <option value="payments">Payments</option>
           </Select>
         </div>
-        <div className="sm:col-span-8 flex items-center justify-end text-xs text-[#64748B]">
-          Showing latest {logs.length} server-recorded events
+        <div className="sm:col-span-2">
+          <Select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+            <option value="ALL">All Staff</option>
+            <option value="SUPERVISOR">Supervisors Only</option>
+            <option value="OWNER">Admin Only</option>
+          </Select>
+        </div>
+        <div className="sm:col-span-2">
+          <Input
+            type="date"
+            aria-label="Filter from date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <Input
+            type="date"
+            aria-label="Filter to date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
         </div>
       </FilterBar>
 
@@ -75,7 +122,7 @@ export function AuditLogsClient() {
           <EmptyState
             icon={Activity}
             title="No audit events found"
-            description="Staff operations and governance updates appear here automatically."
+            description="Adjust your search or category filter to view matching workshop activity."
           />
         ) : (
           <Table>
@@ -97,7 +144,7 @@ export function AuditLogsClient() {
                   <TableCell>
                     <div className="font-semibold text-[#0F172A]">{entry.actorName}</div>
                     <Badge variant={entry.actorRole === 'OWNER' ? 'orange' : 'info'} className="mt-0.5">
-                      {entry.actorRole === 'OWNER' ? 'Admin' : 'Manager'}
+                      {entry.actorRole === 'OWNER' ? 'Admin' : 'Supervisor'}
                     </Badge>
                   </TableCell>
                   <TableCell>

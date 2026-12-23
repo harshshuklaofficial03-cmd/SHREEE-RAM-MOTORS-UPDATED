@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  apiValidationError,
+  collectFieldError,
+  validateEmailAddress,
+  validateIndianMobile,
+  validateMeaningfulName,
+} from '@/lib/validation';
+import {
   connectToDatabase,
   requireStorageMode,
   toApiErrorResponse,
@@ -87,39 +94,33 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
-    const { fullName, phone, email, address, city, notes } = body;
-
-    if (!fullName || !fullName.trim()) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: { code: 'VALIDATION_FAILED', message: 'Customer full name is required' },
-        },
-        { status: 400 },
-      );
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return apiValidationError({}, 'Request body must be valid JSON.');
     }
+    const { fullName, phone, email, address, city, notes } = body as Record<string, unknown>;
 
-    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
-    if (!cleanPhone || cleanPhone.length < 10) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: { code: 'VALIDATION_FAILED', message: 'Valid 10-digit phone number is required' },
-        },
-        { status: 400 },
-      );
+    const nameRes = validateMeaningfulName(fullName, { labelEn: 'Full name', minLen: 2, maxLen: 100 });
+    const phoneRes = validateIndianMobile(phone, { required: true });
+    const emailRes = validateEmailAddress(email, { required: false });
+    const fieldErrors: Record<string, string> = {};
+    collectFieldError(fieldErrors, 'fullName', nameRes);
+    collectFieldError(fieldErrors, 'phone', phoneRes);
+    collectFieldError(fieldErrors, 'email', emailRes);
+    if (Object.keys(fieldErrors).length > 0) {
+      return apiValidationError(fieldErrors);
     }
+    const cleanPhone = phoneRes.value;
+    const cleanName = nameRes.value;
+    const cleanEmail = emailRes.value;
 
     const mode = await requireStorageMode();
     if (mode === 'demo') {
       const created = {
         id: `cust-demo-${Date.now()}`,
-        name: fullName.trim(),
+        name: cleanName,
         phone: `+91 ${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`,
-        email: email ? String(email).trim() : '',
+        email: cleanEmail,
         vehiclesCount: 1,
         totalSpentPaise: 0,
         lastVisit: new Date().toISOString().slice(0, 10),
@@ -151,12 +152,12 @@ export async function POST(request: NextRequest) {
     }
 
     const customer = await CustomerModel.create({
-      fullName: fullName.trim(),
+      fullName: cleanName,
       phone: cleanPhone,
-      email: email ? String(email).trim() : undefined,
-      address: address ? String(address).trim() : undefined,
-      city: city ? String(city).trim() : 'Prayagraj',
-      notes: notes ? String(notes).trim() : undefined,
+      email: cleanEmail || undefined,
+      address: typeof address === 'string' && address.trim() ? address.trim().slice(0, 300) : undefined,
+      city: typeof city === 'string' && city.trim() ? city.trim().slice(0, 100) : 'Prayagraj',
+      notes: typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : undefined,
     });
 
     return NextResponse.json(

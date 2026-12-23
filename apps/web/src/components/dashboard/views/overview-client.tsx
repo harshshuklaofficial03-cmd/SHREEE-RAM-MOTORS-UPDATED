@@ -22,6 +22,7 @@ import { DashboardPageHeader, KpiCard } from '@/components/dashboard/dashboard-u
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { useRole } from '@/components/dashboard/role-context';
 import { formatPaise } from '@/lib/utils';
 import type {
@@ -60,6 +61,23 @@ interface OverviewResponse {
     pendingPaymentsCount: number;
     pendingDiscountApprovalsCount: number;
   };
+  periodStats?: {
+    preset: string;
+    fromDate: string;
+    toDate: string;
+    salesPaise: number;
+    salesCount: number;
+    collectionsPaise: number;
+    collectionsCount: number;
+    purchasesPaise: number;
+    purchasesCount: number;
+    expensesPaise: number;
+    expensesCount: number;
+    customerOutstandingPaise: number;
+    unpaidInvoicesCount: number;
+    supplierDuesPaise: number;
+    supplierDues: Array<{ supplier: string; outstandingPaise: number }>;
+  };
   pendingDiscountApprovals?: MockInvoice[];
   recentBookings?: MockBooking[];
   todaysBookings?: MockBooking[];
@@ -79,12 +97,20 @@ export function OverviewClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionMsg, setActionMsg] = useState('');
+  const [preset, setPreset] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/dashboard/overview', { cache: 'no-store' });
+      const params = new URLSearchParams({ preset });
+      if (preset === 'custom') {
+        if (customFrom) params.set('from', customFrom);
+        if (customTo) params.set('to', customTo);
+      }
+      const res = await fetch(`/api/dashboard/overview?${params.toString()}`, { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok || !json.success) {
         setError(json.error?.message || 'Unable to load workshop overview');
@@ -96,7 +122,7 @@ export function OverviewClient() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [preset, customFrom, customTo]);
 
   useEffect(() => {
     loadOverview();
@@ -202,6 +228,108 @@ export function OverviewClient() {
         </div>
       )}
 
+      {/* ADMIN-ONLY PERIODIC SALES, COLLECTIONS, PURCHASES, EXPENSES & OUTSTANDING */}
+      {isAdmin && data.periodStats && (
+        <section aria-label="Period business activity" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#64748B]">
+                Period Summary ({data.periodStats.fromDate === data.periodStats.toDate
+                  ? data.periodStats.fromDate
+                  : `${data.periodStats.fromDate} to ${data.periodStats.toDate}`})
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['week', 'This Week'],
+                  ['month', 'This Month'],
+                  ['custom', 'Custom'],
+                ] as const
+              ).map(([key, label]) => (
+                <Button
+                  key={key}
+                  type="button"
+                  size="sm"
+                  variant={preset === key ? 'accent' : 'outline'}
+                  onClick={() => setPreset(key)}
+                >
+                  {label}
+                </Button>
+              ))}
+              {preset === 'custom' && (
+                <div className="flex flex-wrap items-center gap-1.5 ml-1">
+                  <Input
+                    type="date"
+                    aria-label="From date"
+                    value={customFrom}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    className="h-8 text-xs w-36"
+                  />
+                  <Input
+                    type="date"
+                    aria-label="To date"
+                    value={customTo}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    className="h-8 text-xs w-36"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <Link href="/dashboard/invoices" className="block rounded-lg transition-shadow hover:shadow-md">
+              <KpiCard
+                label="Sales (Net)"
+                value={formatPaise(data.periodStats.salesPaise)}
+                hint={`${data.periodStats.salesCount} issued invoices`}
+                icon={IndianRupee}
+                tone="default"
+              />
+            </Link>
+            <Link href="/dashboard/payments" className="block rounded-lg transition-shadow hover:shadow-md">
+              <KpiCard
+                label="Collections"
+                value={formatPaise(data.periodStats.collectionsPaise)}
+                hint={`${data.periodStats.collectionsCount} payments received`}
+                icon={CreditCard}
+                tone="success"
+              />
+            </Link>
+            <Link href="/dashboard/inventory/purchases" className="block rounded-lg transition-shadow hover:shadow-md">
+              <KpiCard
+                label="Purchases"
+                value={formatPaise(data.periodStats.purchasesPaise)}
+                hint={`${data.periodStats.purchasesCount} stock receipts`}
+                icon={Package}
+                tone="default"
+              />
+            </Link>
+            <Link href="/dashboard/expenses" className="block rounded-lg transition-shadow hover:shadow-md">
+              <KpiCard
+                label="Expenses"
+                value={formatPaise(data.periodStats.expensesPaise)}
+                hint={`${data.periodStats.expensesCount} entries (excl. supplier)`}
+                icon={Wallet}
+                tone="warning"
+              />
+            </Link>
+            <Link href="/dashboard/invoices" className="block rounded-lg transition-shadow hover:shadow-md">
+              <KpiCard
+                label="Customer Outstanding"
+                value={formatPaise(data.periodStats.customerOutstandingPaise)}
+                hint={`${data.periodStats.unpaidInvoicesCount} unpaid invoices · Supplier dues ${formatPaise(data.periodStats.supplierDuesPaise)}`}
+                icon={ShieldAlert}
+                tone={data.periodStats.customerOutstandingPaise > 0 ? 'danger' : 'success'}
+              />
+            </Link>
+          </div>
+        </section>
+      )}
+
       {/* ADMIN-ONLY FINANCIAL & P&L EXECUTIVE STRIP */}
       {isAdmin && financial && (
         <section aria-label="Business financials overview" className="space-y-3">
@@ -259,38 +387,47 @@ export function OverviewClient() {
           Live Workshop Floor Metrics
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="Active Bookings Queue"
-            value={operations.todaysBookingsCount}
-            hint={`${operations.pendingBookingsCount} awaiting confirmation`}
-            icon={CalendarCheck2}
-            tone={operations.pendingBookingsCount > 0 ? 'accent' : 'default'}
-          />
-          <KpiCard
-            label="Active Digital Job Cards"
-            value={operations.activeJobCardsCount}
-            hint={`${operations.qualityCheckCount} in quality check • ${operations.readyForDeliveryCount} ready`}
-            icon={Wrench}
-          />
-          <KpiCard
-            label="Internal Technicians Active"
-            value={operations.activeMechanicsCount}
-            hint="Assigned internally (no mechanic login)"
-            icon={ClipboardCheck}
-          />
-          <KpiCard
-            label="Low / Out of Stock Parts"
-            value={operations.lowStockPartsCount}
-            hint={
-              isAdmin
-                ? `${financial?.pendingDiscountApprovalsCount || 0} discount approvals pending`
-                : `Max counter discount cap: ${data.discountPolicy.managerMaxDiscountPercent}% / ₹${Math.round(
-                    data.discountPolicy.managerMaxDiscountPaise / 100,
-                  )}`
-            }
-            icon={Package}
-            tone={operations.lowStockPartsCount > 0 ? 'warning' : 'success'}
-          />
+          <Link href="/dashboard/job-cards" className="block rounded-lg transition-shadow hover:shadow-md">
+            <KpiCard
+              label="Active Job Cards"
+              value={operations.activeJobCardsCount}
+              hint={`${operations.qualityCheckCount} in quality check • ${operations.todaysBookingsCount} active bookings`}
+              icon={Wrench}
+            />
+          </Link>
+          <Link href="/dashboard/job-cards" className="block rounded-lg transition-shadow hover:shadow-md">
+            <KpiCard
+              label="Pending Estimates"
+              value={operations.pendingEstimatesCount}
+              hint="Awaiting customer estimate approval"
+              icon={ClipboardCheck}
+              tone={operations.pendingEstimatesCount > 0 ? 'warning' : 'default'}
+            />
+          </Link>
+          <Link href="/dashboard/job-cards?status=READY_FOR_DELIVERY" className="block rounded-lg transition-shadow hover:shadow-md">
+            <KpiCard
+              label="Delivery-Ready Vehicles"
+              value={operations.readyForDeliveryCount}
+              hint={`${operations.pendingBookingsCount} bookings pending confirmation`}
+              icon={CheckCircle2}
+              tone={operations.readyForDeliveryCount > 0 ? 'success' : 'default'}
+            />
+          </Link>
+          <Link href="/dashboard/inventory" className="block rounded-lg transition-shadow hover:shadow-md">
+            <KpiCard
+              label="Low / Out of Stock Parts"
+              value={operations.lowStockPartsCount}
+              hint={
+                isAdmin
+                  ? `${financial?.pendingDiscountApprovalsCount || 0} discount approvals pending`
+                  : `Max counter discount cap: ${data.discountPolicy.managerMaxDiscountPercent}% / ₹${Math.round(
+                      data.discountPolicy.managerMaxDiscountPaise / 100,
+                    )}`
+              }
+              icon={Package}
+              tone={operations.lowStockPartsCount > 0 ? 'warning' : 'success'}
+            />
+          </Link>
         </div>
       </section>
 
@@ -433,31 +570,77 @@ export function OverviewClient() {
           </Card>
 
           {isAdmin ? (
-            <Card>
-              <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-                <div>
-                  <CardTitle className="flex items-center gap-1.5">
-                    <Activity className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
-                    Recent Manager &amp; Staff Activity
-                  </CardTitle>
-                  <CardDescription>Server-recorded audit trail</CardDescription>
-                </div>
-                <Button href="/dashboard/audit-logs" variant="outline" size="sm">
-                  Audit Logs
-                </Button>
-              </CardHeader>
-              <CardContent className="divide-y divide-[#E2E8F0]">
-                {(data.recentAuditLogs || []).slice(0, 4).map((log) => (
-                  <div key={log.id} className="py-2.5 first:pt-0 last:pb-0 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#0F172A]">{log.actorName}</span>
-                      <Badge variant="outline">{log.action}</Badge>
-                    </div>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">{log.summary}</p>
+            <>
+              <Card>
+                <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-1.5">
+                      <Package className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
+                      Low-Stock Alerts &amp; Supplier Dues
+                    </CardTitle>
+                    <CardDescription>Parts below reorder level &amp; unpaid supplier bills</CardDescription>
                   </div>
-                ))}
-              </CardContent>
-            </Card>
+                  <Button href="/dashboard/inventory/purchases" variant="outline" size="sm">
+                    Purchases
+                  </Button>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  {data.lowStockItems.length === 0 ? (
+                    <p className="text-[#64748B]">All inventory items are adequately stocked.</p>
+                  ) : (
+                    <div className="divide-y divide-[#E2E8F0]">
+                      {data.lowStockItems.slice(0, 4).map((item) => (
+                        <div key={item.id} className="py-2 first:pt-0 flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#0F172A] truncate">
+                            {item.partNumber} · {item.name}
+                          </span>
+                          <Badge variant={item.quantityInStock === 0 ? 'error' : 'warning'}>
+                            {item.quantityInStock} left
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {data.periodStats && data.periodStats.supplierDues.length > 0 && (
+                    <div className="border-t border-[#E2E8F0] pt-2.5 space-y-1.5">
+                      <p className="font-semibold text-[#0F172A]">Supplier Dues</p>
+                      {data.periodStats.supplierDues.map((due) => (
+                        <div key={due.supplier} className="flex items-center justify-between text-[#334155]">
+                          <span className="truncate">{due.supplier}</span>
+                          <strong className="text-[#B91C1C] tabular-nums">{formatPaise(due.outstandingPaise)}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-1.5">
+                      <Activity className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
+                      Recent Workshop Activities
+                    </CardTitle>
+                    <CardDescription>Server-recorded audit trail</CardDescription>
+                  </div>
+                  <Button href="/dashboard/audit-logs" variant="outline" size="sm">
+                    Audit Logs
+                  </Button>
+                </CardHeader>
+                <CardContent className="divide-y divide-[#E2E8F0]">
+                  {(data.recentAuditLogs || []).slice(0, 4).map((log) => (
+                    <div key={log.id} className="py-2.5 first:pt-0 last:pb-0 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#0F172A]">{log.actorName}</span>
+                        <Badge variant="outline">{log.action}</Badge>
+                      </div>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">{log.summary}</p>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </>
           ) : (
             <Card>
               <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">

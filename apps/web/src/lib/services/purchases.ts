@@ -6,6 +6,7 @@ import { SupplierPurchaseModel, type SupplierPurchase } from '@/lib/db/models/pu
 import { StockMovementModel } from '@/lib/db/models/stock-movement.model';
 import type { PurchaseDto, StockMovementDto, SupplierBalanceDto } from '@/lib/purchase-types';
 import { escapeRegex } from '@/lib/utils';
+import { validateMeaningfulName, validateMeaningfulText } from '@/lib/validation';
 import { WorkshopOperationError } from './workshop-data';
 
 async function requireMongo() {
@@ -78,14 +79,23 @@ export async function listSupplierPurchases(query: string, page: number) {
 export async function createSupplierPurchase(input: unknown, actor: SessionPayload, attachment?: { name: string; type: string; buffer: Buffer }) {
   await requireMongo();
   const body = input as Record<string, unknown> | null;
-  const supplier = text(body?.supplier, 120).replace(/\s+/g, ' ');
+  const supplierRes = validateMeaningfulName(body?.supplier, {
+    labelEn: 'Supplier name',
+    minLen: 2,
+    maxLen: 120,
+  });
+  const supplier = supplierRes.value;
   const invoiceNumber = text(body?.invoiceNumber, 80).toUpperCase();
   const invoiceDate = text(body?.invoiceDate, 10);
   const parsedDate = new Date(invoiceDate + 'T00:00:00Z');
-  if (!supplier || !invoiceNumber || !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ||
+  if (!supplierRes.valid || !invoiceNumber || !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ||
       !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== invoiceDate ||
       !Array.isArray(body?.lines) || !body.lines.length || body.lines.length > 100) {
-    throw new WorkshopOperationError(400, 'INVALID_PURCHASE', 'Enter the supplier, invoice number, valid date and 1–100 item lines');
+    throw new WorkshopOperationError(
+      400,
+      'INVALID_PURCHASE',
+      supplierRes.error || 'Enter the supplier, invoice number, valid date and 1–100 item lines',
+    );
   }
   const lines = body.lines.map((line: Record<string, unknown> | null) => {
     const id = text(line?.inventoryId, 24).toLowerCase();
@@ -168,9 +178,19 @@ export async function updateSupplierPurchase(id: string, input: Record<string, u
       const line = purchase.lines.find(item => item._id.toString() === input.lineId);
       const quantity = input.quantity;
       const reference = text(input.reference, 100).toUpperCase();
-      const reason = text(input.reason, 300);
-      if (!line || !reference || !reason || !amount(quantity, 1, 100000)) {
-        throw new WorkshopOperationError(400, 'INVALID_RETURN', 'Choose an item and enter quantity, return reference and reason');
+      const reasonRes = validateMeaningfulText(input.reason, {
+        labelEn: 'Return reason',
+        minLen: 2,
+        maxLen: 300,
+        minLetters: 1,
+      });
+      const reason = reasonRes.value;
+      if (!line || !reference || !reasonRes.valid || !amount(quantity, 1, 100000)) {
+        throw new WorkshopOperationError(
+          400,
+          'INVALID_RETURN',
+          reasonRes.error || 'Choose an item and enter quantity, return reference and reason',
+        );
       }
       if (purchase.returns.some(entry => entry.reference === reference && entry.lineId.equals(line._id))) {
         throw new WorkshopOperationError(409, 'DUPLICATE_RETURN', 'This return has already been recorded for the item');

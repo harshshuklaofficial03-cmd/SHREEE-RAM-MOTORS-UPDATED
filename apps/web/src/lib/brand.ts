@@ -13,6 +13,12 @@ export const SRM_BRAND = {
   secondaryTelHref: 'tel:+919838346562',
   secondaryWhatsAppHref:
     'https://wa.me/919838346562?text=Hello%20Shree%20Ram%20Motors%2C%20I%20would%20like%20to%20enquire%20about%20servicing%20my%20car.',
+  managerName: 'Nilesh',
+  managerPhone: '8810439680',
+  managerPhoneDisplay: '+91 8810439680',
+  managerTelHref: 'tel:+918810439680',
+  managerWhatsAppHref:
+    'https://wa.me/918810439680?text=Hello%20Shree%20Ram%20Motors%2C%20I%20would%20like%20to%20enquire%20about%20servicing%20my%20car.',
   email: 'contact@shreerammotors.in',
   colors: {
     navy: '#10243A',

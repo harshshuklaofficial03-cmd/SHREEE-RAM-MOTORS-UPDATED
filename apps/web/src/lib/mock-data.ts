@@ -423,8 +423,9 @@ export interface MockJobCard {
     unitPricePaise: number;
   }>;
   laborItems: Array<{
+    id?: string;
     description: string;
-    hours: number;
+    hours?: number | null;
     amountPaise: number;
   }>;
   supervisorName: string;

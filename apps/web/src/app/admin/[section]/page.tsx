@@ -14,6 +14,7 @@ const ADMIN_SECTIONS = new Set([
   'reports',
   'expenses',
   'team',
+  'feedback',
   'settings',
   'audit-logs',
 ]);

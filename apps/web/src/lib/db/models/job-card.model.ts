@@ -26,6 +26,7 @@ export interface IJobCardItem {
   quantity: number;
   hours?: number;
   unitPricePaise: number;
+  costPricePaise?: number;
   isLabor: boolean;
 }
 
@@ -50,6 +51,7 @@ export interface IJobCard {
   workPerformed?: string;
   estimateRevision?: number;
   estimateStatus?: 'none' | 'sent' | 'approved' | 'rejected';
+  gstEnabled?: boolean;
   items: IJobCardItem[];
   reservations: IJobCardReservation[];
   odometerIn?: number;
@@ -57,6 +59,9 @@ export interface IJobCard {
   estimatedCompletion?: Date;
   estimatedCompletionLabel?: string;
   actualCompletion?: Date;
+  feedbackTokenDigest?: string;
+  feedbackTokenExpiresAt?: Date;
+  feedbackTokenIssuedAt?: Date;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -94,6 +99,11 @@ const JobCardItemSchema = new Schema<IJobCardItem>(
       type: Number,
       required: true,
       min: 0,
+    },
+    costPricePaise: {
+      type: Number,
+      min: 0,
+      default: undefined,
     },
     isLabor: {
       type: Boolean,
@@ -208,6 +218,7 @@ const JobCardSchema = new Schema<IJobCard>(
       default: 'none',
       index: true,
     },
+    gstEnabled: { type: Boolean, default: undefined },
     items: [JobCardItemSchema],
     reservations: [{
       _id: false,
@@ -236,6 +247,19 @@ const JobCardSchema = new Schema<IJobCard>(
       default: null,
     },
     actualCompletion: {
+      type: Date,
+      default: null,
+    },
+    feedbackTokenDigest: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    feedbackTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    feedbackTokenIssuedAt: {
       type: Date,
       default: null,
     },

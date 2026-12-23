@@ -4,6 +4,14 @@ import { ReturningCustomerLookup } from '@/components/dashboard/returning-custom
 import { useRole } from '@/components/dashboard/role-context';
 import { PERMISSIONS } from '@/lib/auth/permissions';
 import { ArrivalFields } from '@/components/arrival-fields';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarCheck2, Plus, Search } from 'lucide-react';
@@ -53,6 +61,8 @@ export function BookingsClient() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [modalError, setModalError] = useState('');
 
   const [form, setForm] = useState({
     customerName: '',
@@ -103,20 +113,58 @@ export function BookingsClient() {
 
   const handleWalkInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError('');
+    const nextErrors: Record<string, string> = {};
+    const nameRes = validateMeaningfulName(form.customerName, { labelEn: 'Customer name' });
+    const phoneRes = validateIndianMobile(form.customerPhone, { required: true });
+    const regRes = validateVehicleRegistration(form.registrationNumber, { required: true });
+    const modelRes = validateMeaningfulText(form.carModel, { labelEn: 'Car model', minLen: 2, maxLen: 80, minLetters: 1 });
+    collectFieldError(nextErrors, 'customerName', nameRes);
+    collectFieldError(nextErrors, 'customerPhone', phoneRes);
+    collectFieldError(nextErrors, 'registrationNumber', regRes);
+    collectFieldError(nextErrors, 'carModel', modelRes);
+    if (form.arrivalMode === 'HOME_PICKUP') {
+      collectFieldError(
+        nextErrors,
+        'pickupAddress',
+        validateMeaningfulText(form.pickupAddress, { labelEn: 'Pickup address', minLen: 5, maxLen: 500, minLetters: 2 }),
+      );
+    }
+    setFormErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        pickupAddress: 'pickup-address',
+        customerName: 'wi-name',
+        customerPhone: 'wi-phone',
+        registrationNumber: 'wi-reg',
+        carModel: 'wi-model',
+      });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback('');
     try {
       const res = await fetch('/api/dashboard/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          customerName: nameRes.value,
+          customerPhone: phoneRes.value,
+          registrationNumber: regRes.value,
+          carModel: modelRes.value,
+        }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setFeedback(json.error?.message || 'Unable to register walk-in booking');
+        if (json.error?.fields) setFormErrors(json.error.fields);
+        setModalError(json.error?.message || 'Unable to register walk-in booking');
       } else {
         setFeedback(`Registered walk-in appointment ${json.data.bookingCode}.`);
         setModalOpen(false);
+        setFormErrors({});
+        setModalError('');
         setForm({
           customerName: '',
           customerPhone: '',
@@ -286,17 +334,32 @@ export function BookingsClient() {
 
       <Modal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); setFormErrors({}); setModalError(''); }}
         title="Register Walk-In Customer & Vehicle"
         description="Creates a confirmed booking entry and adds customer/vehicle records if new."
       >
-        <form onSubmit={handleWalkInSubmit} className="space-y-3">
-          <ReturningCustomerLookup onSelect={(customer, vehicle) => setForm(current => ({
-            ...current, customerName: customer.name, customerPhone: customer.phone,
-            registrationNumber: vehicle?.registrationNumber || '', carModel: vehicle?.carModel || '',
-          }))} />
-          <ArrivalFields mode={form.arrivalMode} address={form.pickupAddress}
-            onChange={(arrivalMode, pickupAddress) => setForm({ ...form, arrivalMode, pickupAddress })} />
+        <form onSubmit={handleWalkInSubmit} noValidate className="space-y-3">
+          {modalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {modalError}
+            </p>
+          )}
+          <ReturningCustomerLookup onSelect={(customer, vehicle) => {
+            setForm(current => ({
+              ...current, customerName: customer.name, customerPhone: customer.phone,
+              registrationNumber: vehicle?.registrationNumber || '', carModel: vehicle?.carModel || '',
+            }));
+            setFormErrors({});
+          }} />
+          <ArrivalFields
+            mode={form.arrivalMode}
+            address={form.pickupAddress}
+            error={formErrors.pickupAddress}
+            onChange={(arrivalMode, pickupAddress) => {
+              setForm({ ...form, arrivalMode, pickupAddress });
+              if (formErrors.pickupAddress) setFormErrors({ ...formErrors, pickupAddress: '' });
+            }}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="wi-name">Customer Name *</Label>
@@ -304,7 +367,11 @@ export function BookingsClient() {
                 id="wi-name"
                 required
                 value={form.customerName}
-                onChange={(e) => setForm({ ...form, customerName: e.target.value })}
+                error={formErrors.customerName}
+                onChange={(e) => {
+                  setForm({ ...form, customerName: e.target.value });
+                  if (formErrors.customerName) setFormErrors({ ...formErrors, customerName: '' });
+                }}
                 placeholder="e.g. Manoj Tiwari"
               />
             </div>
@@ -312,9 +379,14 @@ export function BookingsClient() {
               <Label htmlFor="wi-phone">10-Digit Mobile *</Label>
               <Input
                 id="wi-phone"
+                type="tel"
                 required
                 value={form.customerPhone}
-                onChange={(e) => setForm({ ...form, customerPhone: e.target.value })}
+                error={formErrors.customerPhone}
+                onChange={(e) => {
+                  setForm({ ...form, customerPhone: e.target.value });
+                  if (formErrors.customerPhone) setFormErrors({ ...formErrors, customerPhone: '' });
+                }}
                 placeholder="e.g. 9839011223"
               />
             </div>
@@ -326,8 +398,12 @@ export function BookingsClient() {
                 id="wi-reg"
                 required
                 value={form.registrationNumber}
-                onChange={(e) => setForm({ ...form, registrationNumber: e.target.value })}
-                placeholder="UP 70 AB 1234"
+                error={formErrors.registrationNumber}
+                onChange={(e) => {
+                  setForm({ ...form, registrationNumber: e.target.value.toUpperCase() });
+                  if (formErrors.registrationNumber) setFormErrors({ ...formErrors, registrationNumber: '' });
+                }}
+                placeholder="UP 70 AB 1234 or 22 BH 1234 AA"
               />
             </div>
             <div>
@@ -336,7 +412,11 @@ export function BookingsClient() {
                 id="wi-model"
                 required
                 value={form.carModel}
-                onChange={(e) => setForm({ ...form, carModel: e.target.value })}
+                error={formErrors.carModel}
+                onChange={(e) => {
+                  setForm({ ...form, carModel: e.target.value });
+                  if (formErrors.carModel) setFormErrors({ ...formErrors, carModel: '' });
+                }}
                 placeholder="Maruti Swift VXi (2021)"
               />
             </div>

@@ -17,6 +17,14 @@ import {
   type GstPricingMode,
   type InvoiceType,
 } from '@/lib/gst-pricing';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateDiscountPaise,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMoneyRupees,
+} from '@/lib/validation';
 
 const endpoint = '/api/dashboard/invoices/counter';
 const available = (part: InventoryItemDto) => Math.max(0, part.quantityInStock - (part.quantityReserved || 0));
@@ -40,6 +48,7 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
   const [gst, setGst] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [searchStatus, setSearchStatus] = useState('');
   const [sale, setSale] = useState<WorkshopInvoiceDto>();
   const requestKey = useRef('');
@@ -86,21 +95,52 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
 
   async function checkout(event: FormEvent) {
     event.preventDefault();
+    const nextErrors: Record<string, string> = {};
+    if (name.trim()) {
+      collectFieldError(nextErrors, 'customerName', validateMeaningfulName(name, { labelEn: 'Customer name' }));
+    }
+    const phoneRes = validateIndianMobile(phone, { required: balance > 0, labelEn: 'mobile number' });
+    collectFieldError(nextErrors, 'customerPhone', phoneRes);
+    const discRes = validateMoneyRupees(discount || '0', { labelEn: 'Discount (₹)', allowZero: true });
+    collectFieldError(nextErrors, 'discount', discRes);
+    if (discRes.valid) {
+      const capRes = validateDiscountPaise(discRes.value, subtotal);
+      collectFieldError(nextErrors, 'discount', capRes);
+    }
+    const paidRes = validateMoneyRupees(received || '0', { labelEn: 'Amount received (₹)', allowZero: true, required: false });
+    collectFieldError(nextErrors, 'received', paidRes);
+    if (paidRes.valid && paidRes.value > total) {
+      nextErrors.received = 'Received amount cannot exceed total bill amount.';
+    }
+    if (method === 'UPI' && paidRes.valid && paidRes.value > 0 && !reference.trim()) {
+      nextErrors.reference = 'Enter the UPI transaction reference.';
+    }
     const gstErr = validateGstPricingInput(gstPricingMode, gstExemptionReason);
-    if (gstErr) {
-      setError(gstErr);
+    if (gstErr) nextErrors.gstExemptionReason = gstErr;
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        customerName: 'counter-customer',
+        customerPhone: 'counter-phone',
+        discount: 'counter-discount',
+        gstExemptionReason: 'counter-gst-exempt-reason',
+        received: 'counter-paid',
+        reference: 'counter-payment-reference',
+      });
       return;
     }
+
     requestKey.current ||= crypto.randomUUID();
     setBusy(true);
     setError('');
     try {
       const response = await fetch(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestKey: requestKey.current, customerName: name, customerPhone: phone,
-          discountPaise: paise(discount), paidAmountPaise: paise(received), expectedTotalPaise: total,
+        body: JSON.stringify({ requestKey: requestKey.current, customerName: name.trim(), customerPhone: phoneRes.value,
+          discountPaise: discRes.value, paidAmountPaise: paidRes.value, expectedTotalPaise: total,
           invoiceType, gstPricingMode, gstExemptionReason: gstPricingMode === 'EXEMPT' ? gstExemptionReason.trim() : undefined,
-          method, reference, creditAuthorized: credit,
+          method, reference: reference.trim(), creditAuthorized: credit,
           lines: cart.map(line => ({ id: line.product.id, quantity: line.quantity })) }),
       });
       const json = await response.json();
@@ -149,7 +189,7 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
         </div>}
       </Card>
       <Card className="space-y-4 p-4">
-        <form className="space-y-4" onSubmit={checkout}>
+        <form noValidate className="space-y-4" onSubmit={checkout}>
           {cart.length > 0 && <Table>
             <TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Unit price</TableHead>
               <TableHead>Quantity</TableHead><TableHead>Amount</TableHead><TableHead>Action</TableHead>
@@ -168,15 +208,16 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
           </Table>}
           <div className="grid items-end gap-3 sm:grid-cols-2">
             <div><Label htmlFor="counter-customer">Customer name</Label>
-              <Input id="counter-customer" maxLength={100} value={name} onChange={event => setName(event.target.value)} />
+              <Input id="counter-customer" maxLength={100} value={name} error={fieldErrors.customerName}
+                onChange={event => { setName(event.target.value); if (fieldErrors.customerName) setFieldErrors({ ...fieldErrors, customerName: '' }); }} />
             </div>
             <div><Label htmlFor="counter-phone">Customer mobile</Label>
-              <Input id="counter-phone" type="tel" maxLength={25} required={balance > 0} value={phone}
-                onChange={event => setPhone(event.target.value)} />
+              <Input id="counter-phone" type="tel" maxLength={25} required={balance > 0} value={phone} error={fieldErrors.customerPhone}
+                onChange={event => { setPhone(event.target.value); if (fieldErrors.customerPhone) setFieldErrors({ ...fieldErrors, customerPhone: '' }); }} />
             </div>
             <div><Label htmlFor="counter-discount">Discount (₹)</Label>
-              <Input id="counter-discount" type="number" min={0} max={subtotal / 100} step="0.01" required value={discount}
-                onChange={event => setDiscount(event.target.value)} />
+              <Input id="counter-discount" type="number" min={0} max={subtotal / 100} step="0.01" required value={discount} error={fieldErrors.discount}
+                onChange={event => { setDiscount(event.target.value); if (fieldErrors.discount) setFieldErrors({ ...fieldErrors, discount: '' }); }} />
             </div>
             <div><Label htmlFor="counter-invoice-type">Billing type</Label>
               <Select id="counter-invoice-type" value={invoiceType} onChange={event => {
@@ -197,9 +238,9 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
             </div>
             {gstPricingMode === 'EXEMPT' && (
               <div className="sm:col-span-2"><Label htmlFor="counter-gst-exempt-reason">Legal exemption reason</Label>
-                <Input id="counter-gst-exempt-reason" required maxLength={200} value={gstExemptionReason}
+                <Input id="counter-gst-exempt-reason" required maxLength={200} value={gstExemptionReason} error={fieldErrors.gstExemptionReason}
                   placeholder="Enter statutory exemption reference or reason"
-                  onChange={event => setGstExemptionReason(event.target.value)} />
+                  onChange={event => { setGstExemptionReason(event.target.value); if (fieldErrors.gstExemptionReason) setFieldErrors({ ...fieldErrors, gstExemptionReason: '' }); }} />
               </div>
             )}
             <div><Label htmlFor="counter-method">Payment method</Label>
@@ -208,13 +249,13 @@ export function CounterSaleClient({ canAuthorizeCredit }: { canAuthorizeCredit: 
               </Select>
             </div>
             <div><Label htmlFor="counter-paid">Amount received (₹)</Label>
-              <div className="flex gap-2"><Input id="counter-paid" type="number" min={0} max={total / 100} step="0.01" value={received}
-                onChange={event => setReceived(event.target.value)} />
-                <Button size="sm" variant="outline" onClick={() => setReceived((total / 100).toFixed(2))}>Use full amount</Button></div>
+              <div className="flex gap-2"><Input id="counter-paid" type="number" min={0} max={total / 100} step="0.01" value={received} error={fieldErrors.received}
+                onChange={event => { setReceived(event.target.value); if (fieldErrors.received) setFieldErrors({ ...fieldErrors, received: '' }); }} />
+                <Button size="sm" variant="outline" onClick={() => { setReceived((total / 100).toFixed(2)); setFieldErrors({ ...fieldErrors, received: '' }); }}>Use full amount</Button></div>
             </div>
             <div><Label htmlFor="counter-payment-reference">Payment reference</Label>
-              <Input id="counter-payment-reference" required={method === 'UPI' && paise(received) > 0} maxLength={100}
-                value={reference} onChange={event => setReference(event.target.value)} />
+              <Input id="counter-payment-reference" required={method === 'UPI' && paise(received) > 0} maxLength={100} error={fieldErrors.reference}
+                value={reference} onChange={event => { setReference(event.target.value); if (fieldErrors.reference) setFieldErrors({ ...fieldErrors, reference: '' }); }} />
             </div>
           </div>
           <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">

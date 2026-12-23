@@ -1,5 +1,14 @@
 import crypto from 'crypto';
 import { parseArrival } from '@/lib/intake';
+import {
+  collectFieldError,
+  validateBookingDate,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateOptionalNotes,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   connectToDatabase,
@@ -71,65 +80,66 @@ export async function POST(request: NextRequest) {
         ? cleanIdempotencyKey
         : undefined;
 
-    const cleanName = typeof customerName === 'string' ? customerName.trim() : '';
-    const cleanReg = typeof registrationNumber === 'string' ? registrationNumber.trim().toUpperCase() : '';
-    const cleanCarModel = typeof carModel === 'string' ? carModel.trim() : '';
-    const cleanDate = typeof preferredDate === 'string' ? preferredDate.trim() : '';
+    const nameRes = validateMeaningfulName(customerName, {
+      labelEn: 'Full name',
+      minLen: 2,
+      maxLen: 100,
+    });
+    const phoneRes = validateIndianMobile(customerPhone, { required: true });
+    const regRes = validateVehicleRegistration(registrationNumber, { required: true });
+    const modelRes = validateMeaningfulText(carModel, {
+      labelEn: 'Car brand & model',
+      minLen: 2,
+      maxLen: 80,
+      minLetters: 1,
+    });
+    const dateRes = validateBookingDate(preferredDate, {
+      allowPast: false,
+      rejectFriday: true,
+      maxFutureDays: 180,
+    });
     const cleanSlot = typeof preferredTimeSlot === 'string' ? preferredTimeSlot.trim() : '';
+    const notesRes = validateOptionalNotes(notes, { labelEn: 'Notes', maxLen: 500 });
+
+    const fieldErrors: Record<string, string> = {};
+    collectFieldError(fieldErrors, 'customerName', nameRes);
+    collectFieldError(fieldErrors, 'customerPhone', phoneRes);
+    collectFieldError(fieldErrors, 'registrationNumber', regRes);
+    collectFieldError(fieldErrors, 'carModel', modelRes);
+    collectFieldError(fieldErrors, 'preferredDate', dateRes);
+    if (!cleanSlot || cleanSlot.length > 40) {
+      fieldErrors.preferredTimeSlot = 'Please select an arrival time slot.';
+    }
+    collectFieldError(fieldErrors, 'notes', notesRes);
+
+    if (Object.keys(fieldErrors).length > 0) {
+      const isFridayError =
+        Object.keys(fieldErrors).length === 1 &&
+        Boolean(fieldErrors.preferredDate?.toLowerCase().includes('friday'));
+      return NextResponse.json(
+        {
+          success: false,
+          data: null,
+          error: {
+            code: isFridayError ? 'WORKSHOP_CLOSED_FRIDAY' : 'VALIDATION_FAILED',
+            message: Object.values(fieldErrors).find(Boolean) || 'Please verify all required booking details.',
+            fields: fieldErrors,
+          },
+        },
+        { status: 400 },
+      );
+    }
+
+    const cleanName = nameRes.value;
+    const cleanPhone = phoneRes.value;
+    const cleanReg = regRes.value;
+    const cleanCarModel = modelRes.value;
+    const cleanDate = dateRes.value;
     const cleanService =
       typeof serviceCategory === 'string' && serviceCategory.trim()
-        ? serviceCategory.trim()
+        ? serviceCategory.trim().slice(0, 100)
         : 'General Service';
-    const cleanNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : undefined;
-
-    // Weekly holiday check: Workshop is closed on Fridays (IST)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
-      const checkDate = new Date(`${cleanDate}T12:00:00+05:30`);
-      if (checkDate.getUTCDay() === 5) {
-        return NextResponse.json(
-          {
-            success: false,
-            data: null,
-            error: {
-              code: 'WORKSHOP_CLOSED_FRIDAY',
-              message: 'Shree Ram Motors is closed on Fridays. Please choose another preferred date.',
-            },
-          },
-          { status: 400 },
-        );
-      }
-    }
-
-    // Required fields validation
-    if (!cleanName || !customerPhone || !cleanReg || !cleanCarModel || !cleanDate || !cleanSlot) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: {
-            code: 'VALIDATION_FAILED',
-            message: 'All required booking fields must be provided',
-          },
-        },
-        { status: 400 },
-      );
-    }
-
-    const digits = String(customerPhone).replace(/\D/g, '');
-    const cleanPhone = digits.length >= 10 ? digits.slice(-10) : digits;
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: {
-            code: 'VALIDATION_FAILED',
-            message: 'A valid 10-digit Indian mobile number is required',
-          },
-        },
-        { status: 400 },
-      );
-    }
+    const cleanNotes = notesRes.value || undefined;
 
     const normalizedFuelRaw =
       typeof fuelType === 'string' && fuelType.trim() ? fuelType.trim().toUpperCase() : 'PETROL';

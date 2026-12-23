@@ -4,6 +4,14 @@ import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import type { WorkshopExpenseDto } from '@/lib/domain-types';
 import {
+  apiValidationError,
+  collectFieldError,
+  getTodayIstDate,
+  validateIsoCalendarDate,
+  validateMeaningfulName,
+  validateMeaningfulText,
+} from '@/lib/validation';
+import {
   createDashboardExpense,
   listDashboardExpenses,
   WorkshopOperationError,
@@ -57,37 +65,49 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const title = typeof body.title === 'string' ? body.title.trim() : '';
-  const category =
-    typeof body.category === 'string' &&
-    ALLOWED_CATEGORIES.has(body.category as WorkshopExpenseDto['category'])
-      ? (body.category as WorkshopExpenseDto['category'])
+  const titleRes = validateMeaningfulText(body.title, {
+    labelEn: 'Expense title',
+    minLen: 2,
+    maxLen: 120,
+    minLetters: 2,
+  });
+  const vendorRes = validateMeaningfulName(body.vendorOrRecipient, {
+    labelEn: 'Vendor or recipient',
+    minLen: 2,
+    maxLen: 120,
+  });
+  const rawCategory =
+    typeof body.category === 'string' && body.category.trim()
+      ? body.category.trim()
       : 'Consumables & Shop Supplies';
-  const amountPaise = Math.max(0, Math.round(Number(body.amountPaise) || 0));
-  const vendorOrRecipient =
-    typeof body.vendorOrRecipient === 'string' ? body.vendorOrRecipient.trim() : '';
+  const rawAmount = body.amountPaise;
+  const rawDate =
+    typeof body.date === 'string' && body.date.trim() ? body.date.trim() : getTodayIstDate();
+  const dateRes = validateIsoCalendarDate(rawDate, { labelEn: 'Expense date', required: true });
+
+  const fieldErrors: Record<string, string> = {};
+  collectFieldError(fieldErrors, 'title', titleRes);
+  collectFieldError(fieldErrors, 'vendorOrRecipient', vendorRes);
+  collectFieldError(fieldErrors, 'date', dateRes);
+  if (!ALLOWED_CATEGORIES.has(rawCategory as WorkshopExpenseDto['category'])) {
+    fieldErrors.category = 'Select a valid expense category.';
+  }
+  if (typeof rawAmount !== 'number' || !Number.isSafeInteger(rawAmount) || rawAmount <= 0 || rawAmount > 100000000) {
+    fieldErrors.amountPaise = 'Expense amount must be greater than ₹0.';
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const title = titleRes.value;
+  const category = rawCategory as WorkshopExpenseDto['category'];
+  const amountPaise = rawAmount as number;
+  const vendorOrRecipient = vendorRes.value;
   const invoiceOrReceiptRef =
     typeof body.invoiceOrReceiptRef === 'string' && body.invoiceOrReceiptRef.trim()
-      ? body.invoiceOrReceiptRef.trim()
+      ? body.invoiceOrReceiptRef.trim().slice(0, 80)
       : `EXP-${Date.now().toString().slice(-6)}`;
-  const date =
-    typeof body.date === 'string' && body.date.trim()
-      ? body.date.trim()
-      : new Date().toISOString().slice(0, 10);
-
-  if (!title || amountPaise <= 0 || !vendorOrRecipient) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Title, vendor/recipient, and positive amount are required',
-        },
-      },
-      { status: 400 },
-    );
-  }
+  const date = dateRes.value;
 
   try {
     const created = await createDashboardExpense(

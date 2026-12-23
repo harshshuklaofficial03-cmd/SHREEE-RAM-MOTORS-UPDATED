@@ -208,3 +208,14 @@ details.srm-faq[open] .srm-faq-chevron {
     }
   }
 }
+
+/* SRM original workshop photographs */
+img[data-srm-photo="workshop-entrance"] { filter: brightness(1.035) contrast(1.04) saturate(1.02); object-position: 50% 39%; }
+img[data-srm-photo="workshop-driveway"] { filter: brightness(1.01) contrast(1.055) saturate(1.04); object-position: 50% 54%; }
+img[data-srm-photo="hydraulic-lift-bay"] { filter: brightness(1.06) contrast(1.045) saturate(1.01); object-position: 50% 62%; }
+img[data-srm-photo="customer-lounge-store"] { filter: brightness(1.04) contrast(1.025) saturate(0.98); object-position: 50% 49%; }
+img[data-srm-photo="service-bay-lift"] { filter: brightness(1.05) contrast(1.06) saturate(1.02); object-position: 50% 58%; }
+img[data-srm-photo="customer-parking-yard"] { filter: brightness(1.015) contrast(1.065) saturate(1.05); object-position: 50% 60%; }
+img[data-srm-photo="shaded-service-yard"] { filter: brightness(1.025) contrast(1.04) saturate(1.03); object-position: 50% 50%; }
+img[data-srm-photo="engine-bay-work"] { filter: brightness(1.015) contrast(1.045) saturate(1.02); object-position: 50% 52%; }
+img[data-srm-photo="bodywork-repair"] { filter: brightness(1.03) contrast(1.035) saturate(1.015); object-position: 50% 51%; }

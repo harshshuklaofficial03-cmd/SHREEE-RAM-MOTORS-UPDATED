@@ -217,6 +217,7 @@ export function AboutClient() {
                 <div className="relative aspect-[16/10] w-full bg-[#10243A] overflow-hidden">
                   <Image
                     src={photo.src}
+                    data-srm-photo={photo.src.split('/').pop()?.split('.')[0]}
                     alt={photo.title}
                     fill
                     loading="lazy"

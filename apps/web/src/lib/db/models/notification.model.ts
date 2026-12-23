@@ -10,7 +10,14 @@ export type NotificationEventType =
   | 'SERVICE_REMINDER'
   | 'LOW_STOCK'
   | 'SUPPLIER_PAYMENT_DUE'
-  | 'SALARY_PAYMENT_DUE';
+  | 'SALARY_PAYMENT_DUE'
+  | 'NEW_BOOKING'
+  | 'ESTIMATE_DECISION'
+  | 'PENDING_DISCOUNT'
+  | 'PURCHASE_RECORDED'
+  | 'OVERDUE_PAYMENT'
+  | 'DELIVERY_READY'
+  | 'LOW_RATING_FEEDBACK';
 
 export type NotificationChannel = 'WHATSAPP' | 'SMS';
 
@@ -36,6 +43,13 @@ const notificationSchema = new Schema(
         'LOW_STOCK',
         'SUPPLIER_PAYMENT_DUE',
         'SALARY_PAYMENT_DUE',
+        'NEW_BOOKING',
+        'ESTIMATE_DECISION',
+        'PENDING_DISCOUNT',
+        'PURCHASE_RECORDED',
+        'OVERDUE_PAYMENT',
+        'DELIVERY_READY',
+        'LOW_RATING_FEEDBACK',
       ],
       required: true,
       index: true,
@@ -60,12 +74,19 @@ const notificationSchema = new Schema(
     lastError: { type: String, default: '' },
     providerResponse: { type: String, default: '' },
     readByRoles: { type: [String], default: [] }, // e.g. ['OWNER', 'SUPERVISOR']
+    audienceRoles: { type: [String], default: ['OWNER', 'SUPERVISOR'] },
+    category: { type: String, enum: ['STAFF_ALERT', 'CUSTOMER_OUTBOX'], default: 'CUSTOMER_OUTBOX' },
+    dedupeKey: { type: String, trim: true },
     createdByUserId: { type: String, default: 'system' },
   },
   { timestamps: true },
 );
 
 notificationSchema.index({ createdAt: -1 });
+notificationSchema.index(
+  { dedupeKey: 1 },
+  { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } },
+);
 
 export type NotificationDocument = InferSchemaType<typeof notificationSchema> & {
   _id: mongoose.Types.ObjectId;

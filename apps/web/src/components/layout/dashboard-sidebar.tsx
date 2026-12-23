@@ -11,6 +11,7 @@ import {
   CreditCard,
   LayoutDashboard,
   LogOut,
+  MessageSquareHeart,
   Package,
   Receipt,
   ShieldCheck,
@@ -111,6 +112,12 @@ export function DashboardSidebar({
       label: 'Team & Permissions',
       href: '/dashboard/team',
       icon: ShieldCheck,
+      adminOnly: true,
+    },
+    {
+      label: 'Customer Feedback',
+      href: '/dashboard/feedback',
+      icon: MessageSquareHeart,
       adminOnly: true,
     },
     {

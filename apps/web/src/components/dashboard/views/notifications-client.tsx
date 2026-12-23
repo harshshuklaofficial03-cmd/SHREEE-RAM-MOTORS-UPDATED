@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { CheckCircle2, ShieldAlert, XCircle } from 'lucide-react';
+import { useRole } from '@/components/dashboard/role-context';
+import { PERMISSIONS } from '@/lib/auth/permissions';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -27,9 +32,23 @@ interface NotificationItem {
   createdAt: string;
 }
 
+interface PendingApprovalItem {
+  id: string;
+  kind: 'DISCOUNT' | 'ESTIMATE';
+  title: string;
+  subtitle: string;
+  amountPaise: number;
+  targetHref: string;
+  revision?: number;
+}
+
 export function NotificationsClient() {
+  const { can } = useRole();
+  const router = useRouter();
   const [items, setItems] = useState<NotificationItem[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
   const [phone, setPhone] = useState('');
   const [refCode, setRefCode] = useState('');
   const [eventType, setEventType] = useState('BOOKING_CONFIRMATION');
@@ -40,18 +59,29 @@ export function NotificationsClient() {
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const res = await fetch('/api/dashboard/notifications', { cache: 'no-store' });
     const json = await res.json();
     if (!res.ok) {
       setError(json.error?.message || 'Failed to load notifications');
       return;
     }
-    setItems(json.data.items);
-    setUnreadCount(json.data.unreadCount);
+    setItems(json.data.items || []);
+    setPendingApprovals(json.data.pendingApprovals || []);
+    setUnreadCount(json.data.unreadCount || 0);
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
+    const timer = setInterval(() => void load(), 25000);
+    const onVis = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [load]);
 
   async function post(payload: Record<string, unknown>, okMsg: string) {
@@ -75,15 +105,78 @@ export function NotificationsClient() {
     }
   }
 
+  async function handleDiscountApproval(invoiceId: string, action: 'APPROVE_DISCOUNT' | 'REJECT_DISCOUNT') {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/dashboard/invoices', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: invoiceId, action }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error?.message || 'Discount decision failed');
+      setNotice(
+        action === 'APPROVE_DISCOUNT'
+          ? `Approved discount on ${json.data.invoiceNumber} (audit logged).`
+          : `Rejected discount on ${json.data.invoiceNumber} (audit logged).`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Discount decision failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEstimateApproval(item: PendingApprovalItem, action: 'approved' | 'rejected') {
+    const note = (approvalNotes[item.id] || '').trim() || `Recorded ${action} from Approvals panel`;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/dashboard/job-cards/estimate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: item.id,
+          action,
+          revision: item.revision,
+          note,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error?.message || 'Estimate decision failed');
+      setNotice(`Estimate ${action} and recorded in audit logs.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Estimate decision failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openNotificationRecord(item: NotificationItem) {
+    if (!item.isRead) {
+      await fetch('/api/dashboard/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'markRead', id: item.id }),
+      }).catch(() => {});
+    }
+    router.push(item.targetHref || '/dashboard');
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
-            Notifications &amp; Delivery Log ({unreadCount} unread)
+            Notifications, Pending Approvals &amp; Delivery Log ({unreadCount} unread)
           </h1>
           <p className="text-sm text-slate-500">
-            WhatsApp/SMS outbox with consent checks, retries, and free manual WhatsApp fallback. No paid API is called unless configured.
+            Auto-refreshes every 25s. Click any alert to mark as read and jump directly to the related record.
           </p>
         </div>
         <Button
@@ -95,8 +188,103 @@ export function NotificationsClient() {
         </Button>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {notice && <p className="text-sm text-emerald-700">{notice}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
+
+      {/* PENDING APPROVALS PANEL */}
+      <Card className="space-y-3 p-4 border-amber-200 bg-amber-50/30">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
+            <h2 className="font-semibold text-slate-900">
+              Pending Approvals ({pendingApprovals.length})
+            </h2>
+          </div>
+          <Badge variant="outline">Server-enforced RBAC + Audit Logged</Badge>
+        </div>
+        {pendingApprovals.length === 0 ? (
+          <p className="text-xs text-slate-500">No pending discount or estimate approvals right now.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {pendingApprovals.map((item) => (
+              <div
+                key={`${item.kind}-${item.id}`}
+                className="rounded-md border border-amber-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={item.kind === 'DISCOUNT' ? 'orange' : 'info'}>{item.kind}</Badge>
+                    <Link href={item.targetHref} className="text-xs font-bold text-slate-900 hover:underline">
+                      {item.title}
+                    </Link>
+                  </div>
+                  <p className="text-xs text-slate-600">{item.subtitle}</p>
+                  {item.kind === 'ESTIMATE' && can(PERMISSIONS.ESTIMATES_MANAGE) && (
+                    <Input
+                      placeholder="In-person approval/rejection note..."
+                      value={approvalNotes[item.id] || ''}
+                      onChange={(e) => setApprovalNotes((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                      className="h-8 text-xs mt-1 max-w-sm"
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {item.kind === 'DISCOUNT' && can(PERMISSIONS.DISCOUNT_APPROVE) && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="accent"
+                        disabled={busy}
+                        onClick={() => void handleDiscountApproval(item.id, 'APPROVE_DISCOUNT')}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handleDiscountApproval(item.id, 'REJECT_DISCOUNT')}
+                      >
+                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                  {item.kind === 'ESTIMATE' && can(PERMISSIONS.ESTIMATES_MANAGE) && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="accent"
+                        disabled={busy}
+                        onClick={() => void handleEstimateApproval(item, 'approved')}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handleEstimateApproval(item, 'rejected')}
+                      >
+                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                  <Link
+                    href={item.targetHref}
+                    className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Open Record
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <Card className="space-y-3 p-4">
         <h2 className="font-semibold text-slate-900">Queue Customer Notification (Mock / Manual Fallback)</h2>
@@ -163,12 +351,12 @@ export function NotificationsClient() {
               <div className="space-y-1">
                 <p className="text-sm font-medium text-slate-900">
                   {!item.isRead && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-[#EA580C]" />}
-                  {item.eventType} · {item.channel} ·{' '}
+                  {item.eventType.replace(/_/g, ' ')} · {item.channel} ·{' '}
                   <span className="text-xs font-semibold text-slate-600">{item.status}</span>
                 </p>
                 <p className="text-xs text-slate-700">{item.message}</p>
                 <p className="text-xs text-slate-500">
-                  To: {item.recipientPhone} · Attempts: {item.attempts}/{item.maxAttempts}
+                  To: {item.recipientPhone} · {new Date(item.createdAt).toLocaleString('en-IN')}
                   {item.lastError ? ` · Error: ${item.lastError}` : ''}
                 </p>
                 {item.providerResponse && (
@@ -176,12 +364,13 @@ export function NotificationsClient() {
                 )}
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <Link
-                  href={item.targetHref || '/dashboard'}
-                  className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void openNotificationRecord(item)}
                 >
                   Open Record
-                </Link>
+                </Button>
                 {item.manualWhatsAppUrl && (
                   <a
                     href={item.manualWhatsAppUrl}

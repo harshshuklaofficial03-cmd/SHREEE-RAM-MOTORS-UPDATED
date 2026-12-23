@@ -81,6 +81,7 @@ test('Manager permissions sanitizer strips ALL strictly Admin-only privileges', 
     PERMISSIONS.USERS_PERMISSIONS_MANAGE,
     PERMISSIONS.BUSINESS_SETTINGS_MANAGE,
     PERMISSIONS.AUDIT_LOGS_READ,
+    PERMISSIONS.FEEDBACK_MANAGE,
   ];
 
   const sanitized = sanitizeManagerPermissions(escalatedInput);
@@ -107,8 +108,12 @@ test('Route access guard blocks confidential routes for Manager and permits them
   assert.equal(canRoleAccessPath('SUPERVISOR', '/admin/expenses'), false);
   assert.equal(canRoleAccessPath('SUPERVISOR', '/owner'), false);
   assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/expenses'), false);
+  assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/finance'), false);
+  assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/payroll'), false);
+  assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/inventory/purchases'), false);
   assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/team'), false);
   assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/settings'), false);
+  assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/feedback'), false);
   assert.equal(canRoleAccessPath('SUPERVISOR', '/dashboard/audit-logs'), false);
 
   assert.equal(canRoleAccessPath('OWNER', '/admin'), true);
@@ -116,6 +121,7 @@ test('Route access guard blocks confidential routes for Manager and permits them
   assert.equal(canRoleAccessPath('OWNER', '/dashboard/expenses'), true);
   assert.equal(canRoleAccessPath('OWNER', '/dashboard/team'), true);
   assert.equal(canRoleAccessPath('OWNER', '/dashboard/settings'), true);
+  assert.equal(canRoleAccessPath('OWNER', '/dashboard/feedback'), true);
   assert.equal(canRoleAccessPath('OWNER', '/dashboard/audit-logs'), true);
 });
 

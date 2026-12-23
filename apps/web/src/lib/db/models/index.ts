@@ -17,3 +17,4 @@ export * from './attendance.model';
 export * from './payroll.model';
 export * from './daily-closing.model';
 export * from './notification.model';
+export * from './feedback.model';

@@ -31,6 +31,7 @@ export interface IInvoiceItem {
   description: string;
   quantity: number;
   unitPricePaise: number;
+  costPricePaise?: number;
   isLabor: boolean;
 }
 
@@ -92,6 +93,7 @@ const InvoiceItemSchema = new Schema<IInvoiceItem>(
     description: { type: String, required: true, trim: true },
     quantity: { type: Number, required: true, min: 1, default: 1 },
     unitPricePaise: { type: Number, required: true, min: 0 },
+    costPricePaise: { type: Number, min: 0 },
     customerSupplied: { type: Boolean },
     hours: { type: Number },
     isLabor: { type: Boolean, default: false },

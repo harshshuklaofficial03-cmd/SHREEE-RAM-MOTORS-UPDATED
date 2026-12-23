@@ -8,6 +8,11 @@ import {
 import type { SessionPayload } from '@/lib/auth/token';
 import { WORKSHOP_CONFIG } from '@/lib/config';
 import {
+  validateEmailAddress,
+  validateIndianMobile,
+  validateMeaningfulName,
+} from '@/lib/validation';
+import {
   SERVICE_CATALOG_DEFAULTS,
   type AuditLogEntry,
   type BusinessSettingsState,
@@ -391,8 +396,18 @@ export async function createManagerAccount(params: {
   permissions?: string[];
   createdBy: SessionPayload;
 }): Promise<{ user?: StaffAccountRecord; errorCode?: string; errorMessage?: string }> {
+  const nameRes = validateMeaningfulName(params.fullName, { labelEn: 'Full name', minLen: 2, maxLen: 100 });
+  const emailRes = validateEmailAddress(params.email, { required: true });
+  const phoneRes = validateIndianMobile(params.phone, { required: true });
+  if (!nameRes.valid || !emailRes.valid || !phoneRes.valid || !params.password.trim() || params.password.length < 8) {
+    return {
+      errorCode: 'VALIDATION_FAILED',
+      errorMessage: nameRes.error || emailRes.error || phoneRes.error || 'Password must be at least 8 characters.',
+    };
+  }
   const mode = await requireStorageMode();
-  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanEmail = emailRes.value;
+  const cleanPhone = phoneRes.value;
   const safePermissions = sanitizeManagerPermissions(params.permissions);
   const passwordHash = await hashPassword(params.password);
 
@@ -410,9 +425,9 @@ export async function createManagerAccount(params: {
       : undefined;
 
     const created = await UserModel.create({
-      fullName: params.fullName.trim(),
+      fullName: nameRes.value,
       email: cleanEmail,
-      phone: params.phone.trim(),
+      phone: cleanPhone,
       passwordHash,
       role: 'SUPERVISOR',
       isActive: true,
@@ -560,6 +575,7 @@ export async function getBusinessSettings(): Promise<BusinessSettingsState> {
       gstin: doc.gstin,
       invoicePrefix: doc.invoicePrefix,
       invoiceTerms: doc.invoiceTerms,
+      googleReviewUrl: doc.googleReviewUrl || '',
       managerMaxDiscountPercent: doc.managerMaxDiscountPercent,
       managerMaxDiscountPaise: doc.managerMaxDiscountPaise,
       servicePricing: doc.servicePricing || [],
@@ -608,11 +624,69 @@ export async function updateBusinessSettings(
 }
 
 export async function listAuditLogs(limit = 50): Promise<AuditLogEntry[]> {
+  return queryAuditLogs({ limit });
+}
+
+export async function queryAuditLogs(params?: {
+  role?: string;
+  category?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}): Promise<AuditLogEntry[]> {
   const mode = await requireStorageMode();
+  const limit = Math.min(300, Math.max(10, Number(params?.limit) || 100));
+  const role = params?.role?.toUpperCase();
+  const category = (params?.category || 'all').toLowerCase();
+  const q = (params?.q || '').trim();
+
+  const categoryActionPatterns: Record<string, RegExp> = {
+    purchases: /PURCHASE/i,
+    stock: /STOCK|INVENTORY|CONSUME|JOB_CARD_PLAN|COUNTER_RETURN/i,
+    estimates: /ESTIMATE/i,
+    discounts: /DISCOUNT/i,
+    invoices: /INVOICE|COUNTER_SALE/i,
+    payments: /PAYMENT/i,
+  };
 
   if (mode === 'mongodb') {
     await connectToDatabase();
-    const docs = await AuditLogModel.find().sort({ createdAt: -1 }).limit(limit).lean();
+    const filter: Record<string, unknown> = {};
+    if (role === 'OWNER' || role === 'SUPERVISOR') {
+      filter.actorRole = role;
+    }
+    if (category !== 'all' && categoryActionPatterns[category]) {
+      filter.action = { $regex: categoryActionPatterns[category] };
+    }
+    if (q) {
+      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = { $regex: escaped, $options: 'i' };
+      filter.$or = [
+        { actorName: regex },
+        { actorEmail: regex },
+        { action: regex },
+        { resourceType: regex },
+        { resourceId: regex },
+        { summary: regex },
+      ];
+    }
+    const start =
+      params?.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from)
+        ? new Date(`${params.from}T00:00:00.000+05:30`)
+        : undefined;
+    const end =
+      params?.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to)
+        ? new Date(`${params.to}T23:59:59.999+05:30`)
+        : undefined;
+    if (start || end) {
+      const createdAt: Record<string, Date> = {};
+      if (start && Number.isFinite(start.getTime())) createdAt.$gte = start;
+      if (end && Number.isFinite(end.getTime())) createdAt.$lte = end;
+      if (Object.keys(createdAt).length > 0) filter.createdAt = createdAt;
+    }
+
+    const docs = await AuditLogModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
     return docs.map((d) => ({
       id: d._id.toString(),
       actorId: d.actorId,

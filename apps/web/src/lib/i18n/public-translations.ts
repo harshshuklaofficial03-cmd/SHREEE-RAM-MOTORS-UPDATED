@@ -35,8 +35,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
   {
     id: 'srv-gen-01',
     category: 'periodic',
-    imageUrl:
-      'https://images.unsplash.com/photo-1625047509168-a7026f36de04?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/services/srv-gen-01.webp',
     en: {
       name: 'Periodic Car Servicing',
       categoryLabel: 'Periodic Service',
@@ -49,7 +48,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Brakes, belts, battery & underbody safety inspection',
       ],
       interval: 'Recommended every 10,000 km or 12 months',
-      imageAlt: 'Mechanic pouring engine oil during periodic car maintenance',
+      imageAlt: 'Hatchback on a workshop lift with its bonnet open',
     },
     hi: {
       name: 'पीरियोडिक कार सर्विसिंग',
@@ -63,14 +62,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'ब्रेक, बेल्ट, बैटरी और गाड़ी के निचले हिस्से की जांच',
       ],
       interval: 'हर 10,000 किमी या 12 महीने में सलाह दी जाती है',
-      imageAlt: 'पीरियोडिक कार सर्विस के दौरान इंजन में नया ऑयल डालते हुए मैकेनिक',
+      imageAlt: 'लिफ्ट पर खुले बोनट वाली कार',
     },
   },
   {
     id: 'srv-oil-02',
     category: 'oil',
-    imageUrl:
-      'https://images.pexels.com/photos/29181490/pexels-photo-29181490.jpeg?auto=compress&cs=tinysrgb&w=800',
+    imageUrl: '/images/services/srv-oil-02.webp',
     en: {
       name: 'Oil & Filter Replacement',
       categoryLabel: 'Fluids & Filters',
@@ -83,7 +81,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Visual check for engine oil pan or gasket leaks',
       ],
       interval: 'Based on oil grade and running kilometers',
-      imageAlt: 'Checking engine oil and underbody oil sump during oil service',
+      imageAlt: 'Oil filter and oil container',
     },
     hi: {
       name: 'इंजन ऑयल और फिल्टर बदलाव',
@@ -97,14 +95,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'चेंबर या पैकिंग से किसी भी ऑयल लीकेज की जांच',
       ],
       interval: 'ऑयल के प्रकार और किलोमीटर के अनुसार',
-      imageAlt: 'इंजन ऑयल और निचले चेंबर की जांच करते हुए मैकेनिक',
+      imageAlt: 'ऑयल फ़िल्टर और तेल का डिब्बा',
     },
   },
   {
     id: 'srv-diag-03',
     category: 'diagnostics',
-    imageUrl:
-      'https://images.unsplash.com/photo-1778793793530-74800e7d23d1?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/services/srv-diag-03.webp',
     en: {
       name: 'Computerized Engine Diagnostics',
       categoryLabel: 'Engine Diagnostics',
@@ -117,7 +114,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Clear fault explanation before any part replacement',
       ],
       interval: 'Whenever a dashboard warning light stays on or pickup drops',
-      imageAlt: 'Computerized OBD-II fault scanner reading passenger car diagnostics',
+      imageAlt: 'OBD scanner connected below the dashboard',
     },
     hi: {
       name: 'कंप्यूटराइज्ड इंजन जांच (OBD-II स्कैनिंग)',
@@ -131,14 +128,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'किसी भी पार्ट को बदलने से पहले खराबी की साफ जानकारी',
       ],
       interval: 'जब डैशबोर्ड पर लाइट आए या गाड़ी पिकअप न ले रही हो',
-      imageAlt: 'कार में कंप्यूटराइज्ड इंजन फॉल्ट स्कैनिंग जांच',
+      imageAlt: 'डैशबोर्ड के नीचे जुड़ा ओबीडी स्कैनर',
     },
   },
   {
     id: 'srv-brk-04',
     category: 'brakes',
-    imageUrl:
-      'https://images.pexels.com/photos/833320/pexels-photo-833320.jpeg?auto=compress&cs=tinysrgb&w=800',
+    imageUrl: '/images/services/srv-brk-04.webp',
     en: {
       name: 'Brake Inspection & Servicing',
       categoryLabel: 'Brakes Care',
@@ -151,7 +147,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Handbrake / parking cable adjustment & road test',
       ],
       interval: 'Every service or immediately on squealing / spongy pedal feel',
-      imageAlt: 'Disc brake rotor and caliper inspection on wheel hub',
+      imageAlt: 'Brake disc and caliper',
     },
     hi: {
       name: 'ब्रेक जांच और सर्विसिंग',
@@ -165,14 +161,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'हैंडब्रेक की सेटिंग और ट्रायल टेस्ट',
       ],
       interval: 'हर सर्विस में या ब्रेक से आवाज़ आने पर तुरंत',
-      imageAlt: 'गाड़ी के डिस्क ब्रेक रोटर और कैलिपर की सफाई व जांच',
+      imageAlt: 'ब्रेक डिस्क और कैलिपर',
     },
   },
   {
     id: 'srv-ac-05',
     category: 'ac',
-    imageUrl:
-      'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/services/srv-ac-05.webp',
     en: {
       name: 'Car AC Service & Repair',
       categoryLabel: 'Car AC Care',
@@ -185,7 +180,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Cooling coil & vent cleaning for fresh airflow',
       ],
       interval: 'Recommended annually before peak Prayagraj summer',
-      imageAlt: 'Technician inspecting front AC condenser and cooling system',
+      imageAlt: 'Temperature probe in an AC vent',
     },
     hi: {
       name: 'कार AC सर्विस और रिपेयर',
@@ -199,14 +194,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'बदबू और धूल हटाने के लिए कूलिंग कॉइल और वेंट की सफाई',
       ],
       interval: 'हर साल गर्मियां शुरू होने से पहले सबसे बेहतर',
-      imageAlt: 'कार के फ्रंट AC कंडेनसर और कूलिंग सिस्टम की जांच',
+      imageAlt: 'एसी वेंट में तापमान जाँचने का उपकरण',
     },
   },
   {
     id: 'srv-bat-06',
     category: 'battery',
-    imageUrl:
-      'https://images.pexels.com/photos/37177070/pexels-photo-37177070.jpeg?auto=compress&cs=tinysrgb&w=800',
+    imageUrl: '/images/services/srv-bat-06.webp',
     en: {
       name: 'Battery Inspection & Replacement',
       categoryLabel: 'Battery Service',
@@ -219,7 +213,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'New passenger vehicle battery supply & installation',
       ],
       interval: 'Every 6 months or if morning cranking feels weak',
-      imageAlt: 'Automotive 12V battery terminal cleanup and voltage test',
+      imageAlt: 'Car battery and terminal covers',
     },
     hi: {
       name: 'बैटरी जांच और बदलाव',
@@ -233,14 +227,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'गाड़ी के मॉडल के अनुसार सही नई बैटरी लगाना',
       ],
       interval: 'हर 6 महीने में या सेल्फ धीरे लेने पर',
-      imageAlt: 'कार की बैटरी टर्मिनल और वोल्टेज की जांच',
+      imageAlt: 'कार बैटरी और टर्मिनल कवर',
     },
   },
   {
     id: 'srv-elec-07',
     category: 'electrical',
-    imageUrl:
-      'https://images.pexels.com/photos/37177070/pexels-photo-37177070.jpeg?auto=compress&cs=tinysrgb&w=800',
+    imageUrl: '/images/services/srv-elec-07.webp',
     en: {
       name: 'Electrical Repairs',
       categoryLabel: 'Electrical',
@@ -253,7 +246,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Wiring harness fault isolation without unnecessary cuts',
       ],
       interval: 'On electrical malfunction, battery drain, or switch failure',
-      imageAlt: 'Automotive electrical and sensor diagnostic check',
+      imageAlt: 'Automotive fuse box',
     },
     hi: {
       name: 'इलेक्ट्रिकल और वायरिंग रिपेयर',
@@ -267,14 +260,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'बिना अनावश्यक कट-पीस के सुरक्षित वायरिंग सुधार',
       ],
       interval: 'वायरिंग शॉर्ट, बैटरी डिस्चार्ज या स्विच खराब होने पर',
-      imageAlt: 'गाड़ी के इलेक्ट्रिकल सिस्टम और सेंसर की जांच',
+      imageAlt: 'कार का फ़्यूज़ बॉक्स',
     },
   },
   {
     id: 'srv-susp-08',
     category: 'suspension',
-    imageUrl:
-      'https://images.unsplash.com/photo-1578844251758-2f71da64c96f?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/images/services/srv-susp-08.webp',
     en: {
       name: 'Suspension & Steering Repairs',
       categoryLabel: 'Suspension & Steering',
@@ -287,7 +279,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Wheel rotation & alignment coordination after suspension work',
       ],
       interval: 'On thudding over speed breakers or steering pull',
-      imageAlt: 'Passenger car wheel hub and suspension assembly inspection',
+      imageAlt: 'Suspension spring and strut',
     },
     hi: {
       name: 'सस्पेंशन और स्टीयरिंग रिपेयर',
@@ -301,14 +293,13 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'काम के बाद सड़क पर आरामदायक ड्राइव टेस्ट',
       ],
       interval: 'गड्ढों में आवाज़ आने या स्टीयरिंग एक तरफ भागने पर',
-      imageAlt: 'गाड़ी के पहिये और सस्पेंशन हिस्से की जांच',
+      imageAlt: 'सस्पेंशन की स्प्रिंग और स्ट्रट',
     },
   },
   {
     id: 'srv-rep-09',
     category: 'repairs',
-    imageUrl:
-      'https://images.pexels.com/photos/33814734/pexels-photo-33814734.jpeg?auto=compress&cs=tinysrgb&w=800',
+    imageUrl: '/images/services/srv-rep-09.webp',
     en: {
       name: 'General Mechanical & Clutch Repairs',
       categoryLabel: 'Mechanical Repairs',
@@ -321,7 +312,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'Exhaust, gearbox oil & drive axle inspection',
       ],
       interval: 'On hard gear shifting, overheating, or vibration symptoms',
-      imageAlt: 'Car engine bay mechanical repair and inspection',
+      imageAlt: 'Clutch disc and pressure plate',
     },
     hi: {
       name: 'जनरल मैकेनिकल व क्लच रिपेयर',
@@ -335,7 +326,7 @@ export const WORKSHOP_SERVICE_CATALOG: PublicServiceItem[] = [
         'गियरबॉक्स ऑयल, एक्सेल और साइलेंसर की जांच',
       ],
       interval: 'गियर फंसने, क्लच फिसलने या इंजन गर्म होने पर',
-      imageAlt: 'गाड़ी के इंजन और क्लच मैकेनिकल हिस्से की मरम्मत',
+      imageAlt: 'क्लच डिस्क और प्रेशर प्लेट',
     },
   },
 ];

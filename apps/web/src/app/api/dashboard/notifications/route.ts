@@ -8,11 +8,12 @@ import {
   retryNotification,
 } from '@/lib/services/notifications';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const auth = await requireAuth(['OWNER', 'SUPERVISOR']);
   if ('errorResponse' in auth) return auth.errorResponse;
   try {
-    const data = await listNotifications(auth.session.role);
+    const summaryOnly = request.nextUrl.searchParams.get('summary') === '1';
+    const data = await listNotifications(auth.session.role, { summaryOnly });
     return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     return toApiErrorResponse(err, 'Failed to load notifications');

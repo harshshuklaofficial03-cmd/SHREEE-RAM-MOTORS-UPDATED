@@ -18,6 +18,13 @@ import {
 } from '@/components/ui/table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatDate, formatPaise } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateMoneyRupees,
+} from '@/lib/validation';
 import type { MockExpense } from '@/lib/mock-data';
 
 export function ExpensesClient() {
@@ -31,6 +38,8 @@ export function ExpensesClient() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [modalError, setModalError] = useState('');
 
   const [form, setForm] = useState({
     title: '',
@@ -64,24 +73,45 @@ export function ExpensesClient() {
 
   const handleCreateExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError('');
+    const nextErrors: Record<string, string> = {};
+    const titleRes = validateMeaningfulText(form.title, { labelEn: 'Entry title', minLen: 2, maxLen: 120, minLetters: 2 });
+    const amtRes = validateMoneyRupees(form.amountRupees, { labelEn: 'Amount (₹)', allowZero: false });
+    const vendorRes = validateMeaningfulName(form.vendorOrRecipient, { labelEn: 'Vendor or recipient', minLen: 2, maxLen: 120 });
+    collectFieldError(nextErrors, 'title', titleRes);
+    collectFieldError(nextErrors, 'amountPaise', amtRes);
+    collectFieldError(nextErrors, 'vendorOrRecipient', vendorRes);
+    setFormErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        title: 'exp-title',
+        amountPaise: 'exp-amt',
+        vendorOrRecipient: 'exp-vend',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/expenses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: form.title,
+        title: titleRes.value,
         category: form.category,
-        amountPaise: Math.round((Number(form.amountRupees) || 0) * 100),
-        vendorOrRecipient: form.vendorOrRecipient,
-        invoiceOrReceiptRef: form.invoiceOrReceiptRef,
+        amountPaise: amtRes.value,
+        vendorOrRecipient: vendorRes.value,
+        invoiceOrReceiptRef: form.invoiceOrReceiptRef.trim(),
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to record entry');
+      if (json.error?.fields) setFormErrors(json.error.fields);
+      setModalError(json.error?.message || 'Unable to record entry');
     } else {
       setFeedback(`Recorded ${json.data.category}: ${json.data.title}.`);
       setModalOpen(false);
+      setFormErrors({});
+      setModalError('');
       setForm({
         title: '',
         category: 'Supplier Payments',
@@ -206,17 +236,26 @@ export function ExpensesClient() {
 
       <Modal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); setFormErrors({}); setModalError(''); }}
         title="Record Expense / Supplier Payment / Salary"
       >
-        <form onSubmit={handleCreateExpense} className="space-y-3">
+        <form onSubmit={handleCreateExpense} noValidate className="space-y-3">
+          {modalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {modalError}
+            </p>
+          )}
           <div>
             <Label htmlFor="exp-title">Entry Title *</Label>
             <Input
               id="exp-title"
               required
               value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              error={formErrors.title}
+              onChange={(e) => {
+                setForm({ ...form, title: e.target.value });
+                if (formErrors.title) setFormErrors({ ...formErrors, title: '' });
+              }}
               placeholder="e.g. Brembo Brake Pad Stock Invoice #402"
             />
           </div>
@@ -245,8 +284,13 @@ export function ExpensesClient() {
                 type="number"
                 required
                 min={1}
+                step="0.01"
                 value={form.amountRupees}
-                onChange={(e) => setForm({ ...form, amountRupees: e.target.value })}
+                error={formErrors.amountPaise}
+                onChange={(e) => {
+                  setForm({ ...form, amountRupees: e.target.value });
+                  if (formErrors.amountPaise) setFormErrors({ ...formErrors, amountPaise: '' });
+                }}
               />
             </div>
           </div>
@@ -257,7 +301,11 @@ export function ExpensesClient() {
                 id="exp-vend"
                 required
                 value={form.vendorOrRecipient}
-                onChange={(e) => setForm({ ...form, vendorOrRecipient: e.target.value })}
+                error={formErrors.vendorOrRecipient}
+                onChange={(e) => {
+                  setForm({ ...form, vendorOrRecipient: e.target.value });
+                  if (formErrors.vendorOrRecipient) setFormErrors({ ...formErrors, vendorOrRecipient: '' });
+                }}
               />
             </div>
             <div>

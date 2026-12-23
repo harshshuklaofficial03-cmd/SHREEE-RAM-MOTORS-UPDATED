@@ -7,6 +7,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label, Textarea } from '@/components/ui/input';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateGoogleReviewUrl,
+  validateGstinFormat,
+  validateMeaningfulName,
+  validateMeaningfulText,
+} from '@/lib/validation';
 import type { BusinessSettingsState } from '@/lib/services/workshop-store';
 
 export function SettingsClient() {
@@ -14,6 +22,7 @@ export function SettingsClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -36,19 +45,62 @@ export function SettingsClient() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
+    const nextErrors: Record<string, string> = {};
+    if (
+      !Number.isFinite(settings.managerMaxDiscountPercent) ||
+      settings.managerMaxDiscountPercent < 0 ||
+      settings.managerMaxDiscountPercent > 100
+    ) {
+      nextErrors.managerMaxDiscountPercent = 'Max Manager discount (%) must be between 0 and 100.';
+    }
+    if (!Number.isFinite(settings.managerMaxDiscountPaise) || settings.managerMaxDiscountPaise < 0) {
+      nextErrors.managerMaxDiscountPaise = 'Max flat discount cap cannot be negative.';
+    }
+    if (!Number.isFinite(settings.gstRatePercent) || settings.gstRatePercent < 0 || settings.gstRatePercent > 28) {
+      nextErrors.gstRatePercent = 'GST rate (%) must be between 0 and 28.';
+    }
+    const prefix = settings.invoicePrefix.trim().toUpperCase();
+    if (!prefix || prefix.length > 20 || !/^[A-Z0-9\-/]+$/.test(prefix)) {
+      nextErrors.invoicePrefix = 'Invoice prefix must be 1–20 alphanumeric characters or hyphens.';
+    }
+    collectFieldError(nextErrors, 'gstin', validateGstinFormat(settings.gstin, { required: settings.gstEnabled }));
+    collectFieldError(nextErrors, 'googleReviewUrl', validateGoogleReviewUrl(settings.googleReviewUrl));
+    collectFieldError(nextErrors, 'workshopName', validateMeaningfulName(settings.workshopName, { labelEn: 'Workshop name', minLen: 2, maxLen: 120 }));
+    collectFieldError(nextErrors, 'address', validateMeaningfulText(settings.address, { labelEn: 'Address', minLen: 5, maxLen: 300, minLetters: 2 }));
+    if (!settings.operatingHours.trim()) {
+      nextErrors.operatingHours = 'Operating hours are required.';
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        managerMaxDiscountPercent: 'set-disc-pct',
+        managerMaxDiscountPaise: 'set-disc-flat',
+        gstRatePercent: 'set-gst-rate',
+        invoicePrefix: 'set-prefix',
+        gstin: 'set-gstin',
+        googleReviewUrl: 'set-google-review',
+        workshopName: 'set-name',
+        operatingHours: 'set-hours',
+        address: 'set-addr',
+      });
+      return;
+    }
+
     setSaving(true);
     setFeedback('');
     try {
       const res = await fetch('/api/dashboard/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
+        body: JSON.stringify({ ...settings, invoicePrefix: prefix }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
+        if (json.error?.fields) setFieldErrors(json.error.fields);
         setFeedback(json.error?.message || 'Unable to save workshop configuration');
       } else {
         setSettings(json.data);
+        setFieldErrors({});
         setFeedback('Workshop business, tax, service pricing, and Manager discount rules updated.');
       }
     } finally {
@@ -65,7 +117,7 @@ export function SettingsClient() {
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <form onSubmit={handleSave} noValidate className="space-y-6">
       <DashboardPageHeader
         title="Business, Tax, Pricing & Discount Settings"
         description="Configure GST rules, Manager discount approval caps, service base prices, and verified workshop profile details."
@@ -105,12 +157,16 @@ export function SettingsClient() {
                   min={0}
                   max={100}
                   value={settings.managerMaxDiscountPercent}
-                  onChange={(e) =>
+                  error={fieldErrors.managerMaxDiscountPercent}
+                  onChange={(e) => {
                     setSettings({
                       ...settings,
-                      managerMaxDiscountPercent: Number(e.target.value) || 0,
-                    })
-                  }
+                      managerMaxDiscountPercent: Number(e.target.value),
+                    });
+                    if (fieldErrors.managerMaxDiscountPercent) {
+                      setFieldErrors({ ...fieldErrors, managerMaxDiscountPercent: '' });
+                    }
+                  }}
                 />
               </div>
               <div>
@@ -120,12 +176,16 @@ export function SettingsClient() {
                   type="number"
                   min={0}
                   value={Math.round(settings.managerMaxDiscountPaise / 100)}
-                  onChange={(e) =>
+                  error={fieldErrors.managerMaxDiscountPaise}
+                  onChange={(e) => {
                     setSettings({
                       ...settings,
-                      managerMaxDiscountPaise: Math.max(0, (Number(e.target.value) || 0) * 100),
-                    })
-                  }
+                      managerMaxDiscountPaise: Math.round((Number(e.target.value) || 0) * 100),
+                    });
+                    if (fieldErrors.managerMaxDiscountPaise) {
+                      setFieldErrors({ ...fieldErrors, managerMaxDiscountPaise: '' });
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -149,9 +209,11 @@ export function SettingsClient() {
                   min={0}
                   max={28}
                   value={settings.gstRatePercent}
-                  onChange={(e) =>
-                    setSettings({ ...settings, gstRatePercent: Number(e.target.value) || 0 })
-                  }
+                  error={fieldErrors.gstRatePercent}
+                  onChange={(e) => {
+                    setSettings({ ...settings, gstRatePercent: Number(e.target.value) });
+                    if (fieldErrors.gstRatePercent) setFieldErrors({ ...fieldErrors, gstRatePercent: '' });
+                  }}
                 />
               </div>
               <div>
@@ -159,7 +221,11 @@ export function SettingsClient() {
                 <Input
                   id="set-prefix"
                   value={settings.invoicePrefix}
-                  onChange={(e) => setSettings({ ...settings, invoicePrefix: e.target.value })}
+                  error={fieldErrors.invoicePrefix}
+                  onChange={(e) => {
+                    setSettings({ ...settings, invoicePrefix: e.target.value.toUpperCase() });
+                    if (fieldErrors.invoicePrefix) setFieldErrors({ ...fieldErrors, invoicePrefix: '' });
+                  }}
                 />
               </div>
               <div>
@@ -167,7 +233,11 @@ export function SettingsClient() {
                 <Input
                   id="set-gstin"
                   value={settings.gstin}
-                  onChange={(e) => setSettings({ ...settings, gstin: e.target.value })}
+                  error={fieldErrors.gstin}
+                  onChange={(e) => {
+                    setSettings({ ...settings, gstin: e.target.value.toUpperCase() });
+                    if (fieldErrors.gstin) setFieldErrors({ ...fieldErrors, gstin: '' });
+                  }}
                 />
               </div>
             </div>
@@ -229,7 +299,11 @@ export function SettingsClient() {
             <Input
               id="set-name"
               value={settings.workshopName}
-              onChange={(e) => setSettings({ ...settings, workshopName: e.target.value })}
+              error={fieldErrors.workshopName}
+              onChange={(e) => {
+                setSettings({ ...settings, workshopName: e.target.value });
+                if (fieldErrors.workshopName) setFieldErrors({ ...fieldErrors, workshopName: '' });
+              }}
             />
           </div>
           <div>
@@ -237,7 +311,11 @@ export function SettingsClient() {
             <Input
               id="set-hours"
               value={settings.operatingHours}
-              onChange={(e) => setSettings({ ...settings, operatingHours: e.target.value })}
+              error={fieldErrors.operatingHours}
+              onChange={(e) => {
+                setSettings({ ...settings, operatingHours: e.target.value });
+                if (fieldErrors.operatingHours) setFieldErrors({ ...fieldErrors, operatingHours: '' });
+              }}
             />
           </div>
           <div className="sm:col-span-2">
@@ -245,7 +323,25 @@ export function SettingsClient() {
             <Input
               id="set-addr"
               value={settings.address}
-              onChange={(e) => setSettings({ ...settings, address: e.target.value })}
+              error={fieldErrors.address}
+              onChange={(e) => {
+                setSettings({ ...settings, address: e.target.value });
+                if (fieldErrors.address) setFieldErrors({ ...fieldErrors, address: '' });
+              }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Label htmlFor="set-google-review">Google Review Link (Shown equally to all feedback customers)</Label>
+            <Input
+              id="set-google-review"
+              type="url"
+              placeholder="https://g.page/r/..."
+              value={settings.googleReviewUrl || ''}
+              error={fieldErrors.googleReviewUrl}
+              onChange={(e) => {
+                setSettings({ ...settings, googleReviewUrl: e.target.value });
+                if (fieldErrors.googleReviewUrl) setFieldErrors({ ...fieldErrors, googleReviewUrl: '' });
+              }}
             />
           </div>
         </CardContent>

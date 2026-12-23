@@ -4,6 +4,15 @@ import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import type { WorkshopVehicleDto } from '@/lib/domain-types';
 import {
+  apiValidationError,
+  collectFieldError,
+  validateIndianMobile,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
+import {
   createDashboardVehicle,
   listDashboardVehicles,
   WorkshopOperationError,
@@ -51,47 +60,71 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const registrationNumber =
-    typeof body.registrationNumber === 'string' ? body.registrationNumber.trim().toUpperCase() : '';
-  const make = typeof body.make === 'string' ? body.make.trim() : '';
-  const model = typeof body.model === 'string' ? body.model.trim() : '';
-  const year = Number(body.year) || new Date().getFullYear();
-  const fuelType =
-    typeof body.fuelType === 'string' &&
-    ALLOWED_FUELS.has(body.fuelType.toUpperCase() as WorkshopVehicleDto['fuelType'])
-      ? (body.fuelType.toUpperCase() as WorkshopVehicleDto['fuelType'])
-      : 'PETROL';
-  const color = typeof body.color === 'string' && body.color.trim() ? body.color.trim() : 'Standard';
-  const odometerKm = Number(body.odometerKm) || 0;
-  const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim() : '';
-  const ownerPhone = typeof body.ownerPhone === 'string' ? body.ownerPhone.trim() : '';
+  const regRes = validateVehicleRegistration(body.registrationNumber, { required: true });
+  const makeRes = validateMeaningfulName(body.make, {
+    labelEn: 'Make',
+    minLen: 2,
+    maxLen: 50,
+    minLetters: 2,
+  });
+  const modelRes = validateMeaningfulText(body.model, {
+    labelEn: 'Model',
+    minLen: 1,
+    maxLen: 60,
+    minLetters: 1,
+  });
+  const currentYear = new Date().getFullYear();
+  const yearRes = validateIntegerInput(body.year === undefined || body.year === '' ? currentYear : body.year, {
+    labelEn: 'Year',
+    min: 1950,
+    max: currentYear + 1,
+    required: true,
+  });
+  const odoRes = validateIntegerInput(
+    body.odometerKm === undefined || body.odometerKm === '' ? 0 : body.odometerKm,
+    { labelEn: 'Odometer (km)', min: 0, max: 2000000, required: false },
+  );
+  const ownerRes = validateMeaningfulName(body.ownerName, {
+    labelEn: 'Owner name',
+    minLen: 2,
+    maxLen: 100,
+  });
+  const ownerPhoneRes = validateIndianMobile(body.ownerPhone, {
+    required: false,
+    labelEn: 'owner phone number',
+  });
 
-  if (!registrationNumber || !make || !model || !ownerName) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Registration number, make, model, and owner name are required',
-        },
-      },
-      { status: 400 },
-    );
+  const fuelRaw = typeof body.fuelType === 'string' ? body.fuelType.trim().toUpperCase() : 'PETROL';
+  const fieldErrors: Record<string, string> = {};
+  collectFieldError(fieldErrors, 'registrationNumber', regRes);
+  collectFieldError(fieldErrors, 'make', makeRes);
+  collectFieldError(fieldErrors, 'model', modelRes);
+  collectFieldError(fieldErrors, 'year', yearRes);
+  collectFieldError(fieldErrors, 'odometerKm', odoRes);
+  collectFieldError(fieldErrors, 'ownerName', ownerRes);
+  collectFieldError(fieldErrors, 'ownerPhone', ownerPhoneRes);
+  if (!ALLOWED_FUELS.has(fuelRaw as WorkshopVehicleDto['fuelType'])) {
+    fieldErrors.fuelType = 'Select a valid fuel type (PETROL, DIESEL, CNG, ELECTRIC, HYBRID).';
   }
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const fuelType = fuelRaw as WorkshopVehicleDto['fuelType'];
+  const color = typeof body.color === 'string' && body.color.trim() ? body.color.trim() : 'Standard';
 
   try {
     const created = await createDashboardVehicle(
       {
-        registrationNumber,
-        make,
-        model,
-        year,
+        registrationNumber: regRes.value,
+        make: makeRes.value,
+        model: modelRes.value,
+        year: yearRes.value,
         fuelType,
         color,
-        odometerKm,
-        ownerName,
-        ownerPhone,
+        odometerKm: odoRes.value,
+        ownerName: ownerRes.value,
+        ownerPhone: ownerPhoneRes.value,
       },
       auth.session,
     );

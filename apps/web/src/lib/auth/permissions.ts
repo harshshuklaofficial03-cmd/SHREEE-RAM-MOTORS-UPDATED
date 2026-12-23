@@ -32,6 +32,7 @@ export const PERMISSIONS = {
   USERS_PERMISSIONS_MANAGE: 'users:permissions:manage',
   AUDIT_LOGS_READ: 'audit:logs:read',
   BUSINESS_SETTINGS_MANAGE: 'settings:business:manage',
+  FEEDBACK_MANAGE: 'feedback:manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -48,6 +49,7 @@ export const ADMIN_ONLY_PERMISSIONS: ReadonlySet<Permission> = new Set<Permissio
   PERMISSIONS.USERS_PERMISSIONS_MANAGE,
   PERMISSIONS.AUDIT_LOGS_READ,
   PERMISSIONS.BUSINESS_SETTINGS_MANAGE,
+  PERMISSIONS.FEEDBACK_MANAGE,
 ]);
 
 /** Configurable operational permissions that Admin can toggle per Manager account */
@@ -164,8 +166,12 @@ export function getRoleDisplayLabel(role: UserRole): string {
 /** Routes strictly restricted to Admin (OWNER) */
 export const ADMIN_ONLY_ROUTES = [
   '/dashboard/expenses',
+  '/dashboard/finance',
+  '/dashboard/payroll',
+  '/dashboard/inventory/purchases',
   '/dashboard/team',
   '/dashboard/settings',
+  '/dashboard/feedback',
   '/dashboard/audit-logs',
   '/dashboard/admin',
   '/admin',

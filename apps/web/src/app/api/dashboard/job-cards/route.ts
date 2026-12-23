@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth/session';
 import { hasPermission, PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import {
+  repairJobCardLinks,
   createDashboardJobCard,
   searchJobCardParts,
   updateJobCardPlan,
@@ -10,6 +11,15 @@ import {
   updateDashboardJobCard,
   WorkshopOperationError,
 } from '@/lib/services/workshop-data';
+import {
+  apiValidationError,
+  collectFieldError,
+  validateIndianMobile,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 
 export async function GET(request: NextRequest) {
   const auth = await requireAuth(['OWNER', 'SUPERVISOR'], PERMISSIONS.JOB_CARDS_MANAGE);
@@ -54,36 +64,61 @@ export async function POST(request: NextRequest) {
   if (bookingId && !hasPermission(auth.session.role, PERMISSIONS.BOOKINGS_MANAGE, auth.session.permissions)) {
     return NextResponse.json({ success: false, error: { message: 'Booking permission required' } }, { status: 403 });
   }
-  const diagnosisNotes = typeof body.diagnosisNotes === 'string' ? body.diagnosisNotes.trim() : '';
-  const registrationNumber =
-    typeof body.registrationNumber === 'string' ? body.registrationNumber.trim().toUpperCase() : '';
-  const carModel = typeof body.carModel === 'string' ? body.carModel.trim() : '';
-  const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
-  const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
-  const odometerIn = Number(body.odometerIn) || 0;
+  const diagnosisNotes = typeof body.diagnosisNotes === 'string' ? body.diagnosisNotes.trim().slice(0, 1000) : '';
+  const odoRaw = body.odometerIn === undefined || body.odometerIn === '' ? 0 : body.odometerIn;
+  const odoRes = validateIntegerInput(odoRaw, {
+    labelEn: 'Odometer in (km)',
+    min: 0,
+    max: 2000000,
+    required: false,
+  });
   const bayNumber =
     typeof body.bayNumber === 'string' && body.bayNumber.trim()
-      ? body.bayNumber.trim()
+      ? body.bayNumber.trim().slice(0, 80)
       : 'Bay 1 (Mechanical Lift)';
-  const complaintNotes = typeof body.complaintNotes === 'string' ? body.complaintNotes.trim() : '';
+  const complaintNotes = typeof body.complaintNotes === 'string' ? body.complaintNotes.trim().slice(0, 1000) : '';
   const assignedMechanicName =
     typeof body.assignedMechanicName === 'string' && body.assignedMechanicName.trim()
-      ? body.assignedMechanicName.trim()
+      ? body.assignedMechanicName.trim().slice(0, 100)
       : undefined;
 
-  if (!bookingId && (!registrationNumber || !carModel || !customerName)) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Vehicle registration, model, and customer name are required',
-        },
-      },
-      { status: 400 },
-    );
+  const fieldErrors: Record<string, string> = {};
+  collectFieldError(fieldErrors, 'odometerIn', odoRes);
+
+  let registrationNumber = '';
+  let carModel = '';
+  let customerName = '';
+  let customerPhone = '';
+
+  if (!bookingId) {
+    const regRes = validateVehicleRegistration(body.registrationNumber, { required: true });
+    const modelRes = validateMeaningfulText(body.carModel, {
+      labelEn: 'Car model',
+      minLen: 2,
+      maxLen: 80,
+      minLetters: 1,
+    });
+    const nameRes = validateMeaningfulName(body.customerName, {
+      labelEn: 'Customer name',
+      minLen: 2,
+      maxLen: 100,
+    });
+    const phoneRes = validateIndianMobile(body.customerPhone, { required: true });
+    collectFieldError(fieldErrors, 'registrationNumber', regRes);
+    collectFieldError(fieldErrors, 'carModel', modelRes);
+    collectFieldError(fieldErrors, 'customerName', nameRes);
+    collectFieldError(fieldErrors, 'customerPhone', phoneRes);
+    registrationNumber = regRes.value;
+    carModel = modelRes.value;
+    customerName = nameRes.value;
+    customerPhone = phoneRes.value;
   }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const odometerIn = odoRes.value;
 
   try {
     const created = await createDashboardJobCard(
@@ -131,9 +166,21 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const updated = body.plan && typeof body.plan === 'object'
-      ? await updateJobCardPlan(typeof body.id === 'string' ? body.id : '', body.plan as Record<string, unknown>, auth.session)
-      : await updateDashboardJobCard(body, auth.session);
+    const updated = body.action === 'linkCustomerVehicle'
+      ? await repairJobCardLinks(
+          typeof body.id === 'string' ? body.id : '',
+          {
+            customerName: typeof body.customerName === 'string' ? body.customerName.trim() : undefined,
+            customerPhone: typeof body.customerPhone === 'string' ? body.customerPhone.trim() : undefined,
+            registrationNumber:
+              typeof body.registrationNumber === 'string' ? body.registrationNumber.trim().toUpperCase() : undefined,
+            carModel: typeof body.carModel === 'string' ? body.carModel.trim() : undefined,
+          },
+          auth.session,
+        )
+      : body.plan && typeof body.plan === 'object'
+        ? await updateJobCardPlan(typeof body.id === 'string' ? body.id : '', body.plan as Record<string, unknown>, auth.session)
+        : await updateDashboardJobCard(body, auth.session);
     return NextResponse.json({ success: true, data: updated, error: null });
   } catch (err: unknown) {
     if (err instanceof WorkshopOperationError) {

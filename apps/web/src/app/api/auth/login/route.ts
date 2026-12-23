@@ -5,6 +5,7 @@ import { authenticateStaffUser, recordAuditLog } from '@/lib/services/workshop-s
 import { getRoleDisplayLabel } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
+import { apiValidationError, validateEmailAddress } from '@/lib/validation';
 
 function isHttpsRequest(request: NextRequest): boolean {
   const forwardedProto = request.headers.get('x-forwarded-proto');
@@ -43,22 +44,19 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const emailRes = validateEmailAddress(body.email, { required: true });
     const password = typeof body.password === 'string' ? body.password : '';
     const portalRaw = typeof body.portal === 'string' ? body.portal.toUpperCase() : 'ALL';
     const portal =
       portalRaw === 'OWNER' || portalRaw === 'SUPERVISOR' ? portalRaw : 'ALL';
 
-    if (!email || !password) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: { code: 'VALIDATION_FAILED', message: 'Email and password are required' },
-        },
-        { status: 400 },
-      );
+    const fieldErrors: Record<string, string> = {};
+    if (!emailRes.valid && emailRes.error) fieldErrors.email = emailRes.error;
+    if (!password.trim()) fieldErrors.password = 'Password is required.';
+    if (Object.keys(fieldErrors).length > 0) {
+      return apiValidationError(fieldErrors);
     }
+    const email = emailRes.value;
 
     const result = await authenticateStaffUser(email, password);
     if (!result.user) {

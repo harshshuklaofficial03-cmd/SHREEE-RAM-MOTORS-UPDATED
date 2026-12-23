@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input, Label, Select, Textarea } from '@/components/ui/input';
 import { ReturningCustomerLookup } from '@/components/dashboard/returning-customer-lookup';
+import { JobCardDocument } from '@/components/documents/job-card-document';
 import { JobCardEstimate } from './job-card-estimate';
 import { JobCardPartsPlanner } from './job-card-parts-planner';
 import type { WorkshopBookingDto, WorkshopJobCardDto } from '@/lib/domain-types';
@@ -24,6 +25,15 @@ import {
 } from '@/components/ui/table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatPaise } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIndianMobile,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 import type { InternalMechanic, MockJobCard } from '@/lib/mock-data';
 
 const JOB_STATUSES: MockJobCard['status'][] = [
@@ -35,37 +45,6 @@ const JOB_STATUSES: MockJobCard['status'][] = [
   'READY_FOR_DELIVERY',
   'COMPLETED',
 ];
-
-function printJobCard(card: MockJobCard) {
-  const sheet = window.open('', '_blank', 'popup');
-  if (!sheet) return;
-  sheet.opener = null;
-  const doc = sheet.document;
-  doc.title = card.cardNumber;
-  const style = doc.createElement('style');
-  style.textContent = '@page { size: A4; margin: 15mm; } body { font: 12pt Arial, sans-serif; color: black; } dd { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; } dt { font-weight: bold; }';
-  doc.head.append(style);
-  const heading = doc.createElement('h1');
-  heading.textContent = 'Shree Ram Motors';
-  const title = doc.createElement('h2');
-  title.textContent = 'Job Card ' + card.cardNumber;
-  const details = doc.createElement('dl');
-  for (const [label, value] of Object.entries({
-    Customer: card.customerName, Phone: card.customerPhone,
-    Vehicle: card.registrationNumber + ' ? ' + card.carModel, 'Odometer in': card.odometerIn + ' km',
-    Bay: card.bayNumber, Worker: card.assignedMechanicName || 'Unassigned',
-    Status: card.status.replace(/_/g, ' '), Complaint: card.complaintNotes, Inspection: card.diagnosisNotes,
-  })) {
-    const term = doc.createElement('dt');
-    const description = doc.createElement('dd');
-    term.textContent = label;
-    description.textContent = value;
-    details.append(term, description);
-  }
-  doc.body.append(heading, title, details);
-  sheet.focus();
-  sheet.print();
-}
 
 export function JobCardsClient() {
   const { can } = useRole();
@@ -79,6 +58,14 @@ export function JobCardsClient() {
   const [bookingMessage, setBookingMessage] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedCard, setSelectedCard] = useState<WorkshopJobCardDto | null>(null);
+  const [printCardOpen, setPrintCardOpen] = useState(false);
+  const [feedbackShareUrl, setFeedbackShareUrl] = useState('');
+  const [feedbackShareError, setFeedbackShareError] = useState('');
+  const [feedbackShareBusy, setFeedbackShareBusy] = useState(false);
+  const [linkPhone, setLinkPhone] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [createErrors, setCreateErrors] = useState<Record<string, string>>({});
+  const [createErrorMsg, setCreateErrorMsg] = useState('');
 
   const [newCard, setNewCard] = useState({
     bookingId: '',
@@ -113,6 +100,14 @@ export function JobCardsClient() {
   }, [loadData]);
 
   useEffect(() => {
+    if (jobCards.length === 0) return;
+    const cardParam = new URLSearchParams(window.location.search).get('jobCard');
+    if (!cardParam) return;
+    const found = jobCards.find((j) => j.cardNumber.toUpperCase() === cardParam.toUpperCase());
+    if (found) setSelectedCard(found);
+  }, [jobCards]);
+
+  useEffect(() => {
     if (!createOpen || !can(PERMISSIONS.BOOKINGS_MANAGE)) return;
     let active = true;
     setBookingMessage('');
@@ -130,21 +125,70 @@ export function JobCardsClient() {
 
   const handleCreateJobCard = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateErrorMsg('');
+    const nextErrors: Record<string, string> = {};
+    const odoRes = validateIntegerInput(newCard.odometerIn === '' ? 0 : newCard.odometerIn, {
+      labelEn: 'Odometer in (km)',
+      min: 0,
+      max: 2000000,
+      required: false,
+    });
+    collectFieldError(nextErrors, 'odometerIn', odoRes);
+
+    let regVal = newCard.registrationNumber;
+    let modelVal = newCard.carModel;
+    let nameVal = newCard.customerName;
+    let phoneVal = newCard.customerPhone;
+
+    if (!newCard.bookingId) {
+      const regRes = validateVehicleRegistration(newCard.registrationNumber, { required: true });
+      const modelRes = validateMeaningfulText(newCard.carModel, { labelEn: 'Car model', minLen: 2, maxLen: 80, minLetters: 1 });
+      const nameRes = validateMeaningfulName(newCard.customerName, { labelEn: 'Customer name' });
+      const phoneRes = validateIndianMobile(newCard.customerPhone, { required: true });
+      collectFieldError(nextErrors, 'registrationNumber', regRes);
+      collectFieldError(nextErrors, 'carModel', modelRes);
+      collectFieldError(nextErrors, 'customerName', nameRes);
+      collectFieldError(nextErrors, 'customerPhone', phoneRes);
+      regVal = regRes.value;
+      modelVal = modelRes.value;
+      nameVal = nameRes.value;
+      phoneVal = phoneRes.value;
+    }
+
+    setCreateErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        customerPhone: 'jc-phone',
+        registrationNumber: 'jc-reg',
+        carModel: 'jc-model',
+        customerName: 'jc-cust',
+        odometerIn: 'jc-odo',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/job-cards', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...newCard,
-        odometerIn: Number(newCard.odometerIn) || 0,
+        registrationNumber: regVal,
+        carModel: modelVal,
+        customerName: nameVal,
+        customerPhone: phoneVal,
+        odometerIn: odoRes.value,
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to create job card');
+      if (json.error?.fields) setCreateErrors(json.error.fields);
+      setCreateErrorMsg(json.error?.message || 'Unable to create job card');
     } else {
       setFeedback(`Opened digital job card ${json.data.cardNumber}.`);
       setCreateOpen(false);
+      setCreateErrors({});
+      setCreateErrorMsg('');
       setNewCard({
         bookingId: '',
         diagnosisNotes: '',
@@ -305,11 +349,16 @@ export function JobCardsClient() {
       {/* Create Job Card Modal */}
       <Modal
         isOpen={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => { setCreateOpen(false); setCreateErrors({}); setCreateErrorMsg(''); }}
         title="Create Digital Job Card"
         description="Starts vehicle inspection and allocates workshop bay & internal mechanic."
       >
-        <form onSubmit={handleCreateJobCard} className="space-y-3">
+        <form onSubmit={handleCreateJobCard} noValidate className="space-y-3">
+          {createErrorMsg && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {createErrorMsg}
+            </p>
+          )}
           {can(PERMISSIONS.BOOKINGS_MANAGE) && <>
             <div>
               <Label htmlFor="jc-booking">Booking source</Label>
@@ -320,21 +369,36 @@ export function JobCardsClient() {
                   carModel: booking?.carModel || '', customerName: booking?.customerName || '',
                   customerPhone: booking?.customerPhone || '', complaintNotes: booking?.notes || '',
                 }));
+                setCreateErrors({});
               }}>
                 <option value="">Walk-in</option>
-                {availableBookings.map(b => <option key={b.id} value={b.id}>{b.bookingCode} ? {b.registrationNumber} ? {b.customerName}</option>)}
+                {availableBookings.map(b => <option key={b.id} value={b.id}>{b.bookingCode} · {b.registrationNumber} · {b.customerName}</option>)}
               </Select>
               {bookingMessage && <p role="status">{bookingMessage}</p>}
             </div>
-            {!newCard.bookingId && <ReturningCustomerLookup onSelect={(customer, vehicle) => setNewCard(current => ({
-              ...current, customerName: customer.name, customerPhone: customer.phone,
-              registrationNumber: vehicle?.registrationNumber || '', carModel: vehicle?.carModel || '',
-            }))} />}
+            {!newCard.bookingId && <ReturningCustomerLookup onSelect={(customer, vehicle) => {
+              setNewCard(current => ({
+                ...current, customerName: customer.name, customerPhone: customer.phone,
+                registrationNumber: vehicle?.registrationNumber || '', carModel: vehicle?.carModel || '',
+              }));
+              setCreateErrors({});
+            }} />}
           </>}
           <div>
-            <Label htmlFor="jc-phone">Customer phone</Label>
-            <Input id="jc-phone" type="tel" value={newCard.customerPhone} readOnly={!!newCard.bookingId}
-              onChange={e => setNewCard({ ...newCard, customerPhone: e.target.value })} />
+            <Label htmlFor="jc-phone">Customer Phone *</Label>
+            <Input
+              id="jc-phone"
+              type="tel"
+              required={!newCard.bookingId}
+              placeholder="9839012345"
+              value={newCard.customerPhone}
+              error={createErrors.customerPhone}
+              readOnly={!!newCard.bookingId}
+              onChange={e => {
+                setNewCard({ ...newCard, customerPhone: e.target.value });
+                if (createErrors.customerPhone) setCreateErrors({ ...createErrors, customerPhone: '' });
+              }}
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -344,8 +408,12 @@ export function JobCardsClient() {
                 readOnly={!!newCard.bookingId}
                 required
                 value={newCard.registrationNumber}
-                onChange={(e) => setNewCard({ ...newCard, registrationNumber: e.target.value })}
-                placeholder="UP 70 EF 4412"
+                error={createErrors.registrationNumber}
+                onChange={(e) => {
+                  setNewCard({ ...newCard, registrationNumber: e.target.value.toUpperCase() });
+                  if (createErrors.registrationNumber) setCreateErrors({ ...createErrors, registrationNumber: '' });
+                }}
+                placeholder="UP 70 EF 4412 or 22 BH 1234 AA"
               />
             </div>
             <div>
@@ -355,7 +423,11 @@ export function JobCardsClient() {
                 readOnly={!!newCard.bookingId}
                 required
                 value={newCard.carModel}
-                onChange={(e) => setNewCard({ ...newCard, carModel: e.target.value })}
+                error={createErrors.carModel}
+                onChange={(e) => {
+                  setNewCard({ ...newCard, carModel: e.target.value });
+                  if (createErrors.carModel) setCreateErrors({ ...createErrors, carModel: '' });
+                }}
                 placeholder="Honda City ZX (2022)"
               />
             </div>
@@ -368,7 +440,11 @@ export function JobCardsClient() {
                 readOnly={!!newCard.bookingId}
                 required
                 value={newCard.customerName}
-                onChange={(e) => setNewCard({ ...newCard, customerName: e.target.value })}
+                error={createErrors.customerName}
+                onChange={(e) => {
+                  setNewCard({ ...newCard, customerName: e.target.value });
+                  if (createErrors.customerName) setCreateErrors({ ...createErrors, customerName: '' });
+                }}
               />
             </div>
             <div>
@@ -376,8 +452,13 @@ export function JobCardsClient() {
               <Input
                 id="jc-odo"
                 type="number"
+                min={0}
                 value={newCard.odometerIn}
-                onChange={(e) => setNewCard({ ...newCard, odometerIn: e.target.value })}
+                error={createErrors.odometerIn}
+                onChange={(e) => {
+                  setNewCard({ ...newCard, odometerIn: e.target.value });
+                  if (createErrors.odometerIn) setCreateErrors({ ...createErrors, odometerIn: '' });
+                }}
                 placeholder="42100"
               />
             </div>
@@ -444,7 +525,11 @@ export function JobCardsClient() {
       {selectedCard && (
         <Modal
           isOpen={Boolean(selectedCard)}
-          onClose={() => setSelectedCard(null)}
+          onClose={() => {
+            setSelectedCard(null);
+            setFeedbackShareUrl('');
+            setFeedbackShareError('');
+          }}
           maxWidth="2xl"
           title={`${selectedCard.cardNumber} — ${selectedCard.registrationNumber}`}
           description={`${selectedCard.carModel} • Customer: ${selectedCard.customerName}`}
@@ -452,13 +537,69 @@ export function JobCardsClient() {
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p>{selectedCard.registrationNumber} ? {selectedCard.customerPhone} ? {selectedCard.odometerIn} km</p>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {can(PERMISSIONS.INVOICES_GENERATE) && selectedCard.estimateStatus === 'approved' &&
                   ['READY_FOR_DELIVERY', 'COMPLETED'].includes(selectedCard.status) &&
                   <Button variant="outline" size="sm" href={'/dashboard/invoices?jobCard=' + encodeURIComponent(selectedCard.cardNumber)}>Generate invoice</Button>}
-                <Button variant="outline" size="sm" onClick={() => printJobCard(selectedCard)}>A4 Print</Button>
+                {selectedCard.status === 'COMPLETED' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={feedbackShareBusy}
+                    onClick={async () => {
+                      setFeedbackShareBusy(true);
+                      setFeedbackShareError('');
+                      try {
+                        const res = await fetch('/api/dashboard/feedback/link', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ jobCardId: selectedCard.id }),
+                        });
+                        const json = await res.json();
+                        if (!res.ok || !json.success) {
+                          setFeedbackShareError(json.error?.message || 'Unable to generate feedback link');
+                        } else {
+                          const site = process.env.NEXT_PUBLIC_SITE_URL;
+                          const url = new URL('/feedback', site?.startsWith('https://') ? site : window.location.origin);
+                          url.hash = json.data.token;
+                          setFeedbackShareUrl(url.toString());
+                        }
+                      } finally {
+                        setFeedbackShareBusy(false);
+                      }
+                    }}
+                  >
+                    Share Feedback Link
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={() => setPrintCardOpen(true)}>View / PDF / Print</Button>
               </div>
             </div>
+            {feedbackShareError && (
+              <p className="text-xs font-medium text-red-700" role="alert">{feedbackShareError}</p>
+            )}
+            {feedbackShareUrl && (
+              <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-emerald-900 font-medium">Feedback link ready (expires in 14 days):</span>
+                <a
+                  className="font-semibold text-emerald-800 underline"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  href={
+                    'https://wa.me/' +
+                    (/[6-9]\d{9}$/.test(selectedCard.customerPhone.replace(/\D/g, ''))
+                      ? '91' + selectedCard.customerPhone.replace(/\D/g, '').slice(-10)
+                      : '') +
+                    '?text=' +
+                    encodeURIComponent(
+                      `Namaste ${selectedCard.customerName}, thank you for visiting Shree Ram Motors (${selectedCard.registrationNumber}). Please share your 1-minute service feedback here: ${feedbackShareUrl}`,
+                    )
+                  }
+                >
+                  Send via WhatsApp
+                </a>
+              </div>
+            )}
             <p><strong>Customer complaint </strong>{selectedCard.complaintNotes}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -515,6 +656,52 @@ export function JobCardsClient() {
               <p className="text-[#475569] mt-1">{selectedCard.diagnosisNotes}</p>
             </div>
 
+            {(selectedCard.hasCustomerLink === false || selectedCard.hasVehicleLink === false) && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
+                <p className="font-semibold text-amber-900 text-xs">
+                  Customer or vehicle record is not linked yet. Link them before publishing an estimate.
+                </p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="flex-1 min-w-[180px]">
+                    <Label htmlFor="jc-link-phone">Customer 10-digit Phone *</Label>
+                    <Input
+                      id="jc-link-phone"
+                      type="tel"
+                      placeholder="9839012345"
+                      value={linkPhone}
+                      onChange={(e) => setLinkPhone(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={linkBusy}
+                    onClick={async () => {
+                      setLinkBusy(true);
+                      try {
+                        await patchJobCard(
+                          {
+                            id: selectedCard.id,
+                            action: 'linkCustomerVehicle',
+                            customerPhone: linkPhone.trim() || (selectedCard.customerPhone !== 'On File' ? selectedCard.customerPhone : ''),
+                            customerName: selectedCard.customerName,
+                            registrationNumber: selectedCard.registrationNumber,
+                            carModel: selectedCard.carModel,
+                          },
+                          `Linked customer & vehicle on ${selectedCard.cardNumber}.`,
+                        );
+                        setLinkPhone('');
+                      } finally {
+                        setLinkBusy(false);
+                      }
+                    }}
+                  >
+                    Link Customer &amp; Vehicle
+                  </Button>
+                </div>
+              </div>
+            )}
+
             <JobCardPartsPlanner card={selectedCard} canManageStock={can(PERMISSIONS.INVENTORY_CONSUME)}
               onUpdated={card => {
                 setSelectedCard(card);
@@ -541,9 +728,10 @@ export function JobCardsClient() {
                   </div>
                 ))}
                 {selectedCard.laborItems.map((l, idx) => (
-                  <div key={idx} className="px-3 py-2 flex justify-between bg-[#F8FAFC]">
+                  <div key={l.id || idx} className="px-3 py-2 flex justify-between bg-[#F8FAFC]">
                     <span>
-                      Labor: {l.description} ({l.hours}h)
+                      Labor: {l.description}
+                      {l.hours ? ` (${l.hours}h)` : ''}
                     </span>
                     <span className="font-semibold tabular-nums">{formatPaise(l.amountPaise)}</span>
                   </div>
@@ -551,6 +739,17 @@ export function JobCardsClient() {
               </div>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {selectedCard && printCardOpen && (
+        <Modal
+          isOpen
+          onClose={() => setPrintCardOpen(false)}
+          title={`Job Card ${selectedCard.cardNumber}`}
+          maxWidth="2xl"
+        >
+          <JobCardDocument card={selectedCard} />
         </Modal>
       )}
     </div>

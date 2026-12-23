@@ -1,6 +1,14 @@
 import mongoose from 'mongoose';
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  apiValidationError,
+  collectFieldError,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
+import {
   connectToDatabase,
   requireStorageMode,
   toApiErrorResponse,
@@ -97,7 +105,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return apiValidationError({}, 'Request body must be valid JSON.');
+    }
     const {
       customerId,
       registrationNumber,
@@ -107,28 +118,43 @@ export async function POST(request: NextRequest) {
       fuelType,
       color,
       odometerKm,
-    } = body;
+    } = body as Record<string, unknown>;
 
-    if (typeof registrationNumber !== 'string' || !registrationNumber.trim()) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: { code: 'VALIDATION_FAILED', message: 'Vehicle registration number is required' },
-        },
-        { status: 400 },
-      );
-    }
+    const regRes = validateVehicleRegistration(registrationNumber, { required: true });
+    const makeRes = validateMeaningfulName(make, {
+      labelEn: 'Make',
+      minLen: 2,
+      maxLen: 50,
+      minLetters: 2,
+    });
+    const modelRes = validateMeaningfulText(model, {
+      labelEn: 'Model',
+      minLen: 1,
+      maxLen: 60,
+      minLetters: 1,
+    });
+    const currentYear = new Date().getFullYear();
+    const yearRes = validateIntegerInput(year === undefined || year === '' ? currentYear : year, {
+      labelEn: 'Year',
+      min: 1950,
+      max: currentYear + 1,
+      required: true,
+    });
+    const odoRes = validateIntegerInput(odometerKm === undefined || odometerKm === '' ? 0 : odometerKm, {
+      labelEn: 'Odometer (km)',
+      min: 0,
+      max: 2000000,
+      required: false,
+    });
 
-    if (typeof make !== 'string' || !make.trim() || typeof model !== 'string' || !model.trim()) {
-      return NextResponse.json(
-        {
-          success: false,
-          data: null,
-          error: { code: 'VALIDATION_FAILED', message: 'Vehicle make and model are required' },
-        },
-        { status: 400 },
-      );
+    const fieldErrors: Record<string, string> = {};
+    collectFieldError(fieldErrors, 'registrationNumber', regRes);
+    collectFieldError(fieldErrors, 'make', makeRes);
+    collectFieldError(fieldErrors, 'model', modelRes);
+    collectFieldError(fieldErrors, 'year', yearRes);
+    collectFieldError(fieldErrors, 'odometerKm', odoRes);
+    if (Object.keys(fieldErrors).length > 0) {
+      return apiValidationError(fieldErrors);
     }
 
     const normalizedFuelRaw =
@@ -148,19 +174,19 @@ export async function POST(request: NextRequest) {
     }
     const normalizedFuel = normalizedFuelRaw as FuelType;
 
-    const cleanReg = registrationNumber.trim().toUpperCase();
+    const cleanReg = regRes.value;
     const mode = await requireStorageMode();
 
     if (mode === 'demo') {
       const created = {
         id: `veh-demo-${Date.now()}`,
         registrationNumber: cleanReg,
-        make: make.trim(),
-        model: model.trim(),
-        year: Number(year) || new Date().getFullYear(),
+        make: makeRes.value,
+        model: modelRes.value,
+        year: yearRes.value,
         fuelType: normalizedFuel,
-        color: color ? String(color).trim() : 'Standard',
-        odometerKm: Number(odometerKm) || 0,
+        color: typeof color === 'string' && color.trim() ? color.trim() : 'Standard',
+        odometerKm: odoRes.value,
         ownerName: 'Demo Customer',
         ownerPhone: 'On File',
         lastServiceDate: new Date().toISOString().slice(0, 10),
@@ -214,9 +240,9 @@ export async function POST(request: NextRequest) {
     const vehicle = await VehicleModel.create({
       customerId,
       registrationNumber: cleanReg,
-      make: make.trim(),
-      model: model.trim(),
-      year: Number(year) || new Date().getFullYear(),
+      make: makeRes.value,
+      model: modelRes.value,
+      year: yearRes.value,
       fuelType: normalizedFuel,
       color: color ? String(color).trim() : undefined,
       odometerKm: Number(odometerKm) > 0 ? Number(odometerKm) : undefined,

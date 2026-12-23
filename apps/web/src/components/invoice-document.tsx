@@ -1,123 +1,222 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { SrmLogoHorizontal, SrmShieldWatermark } from '@/components/brand/srm-brand';
+import React from 'react';
+import { A4DocumentShell } from '@/components/documents/a4-document-shell';
+import { formatRs, paiseToWords } from '@/lib/document-utils';
 import type { WorkshopInvoiceDto } from '@/lib/domain-types';
 import { invoiceBalance, netInvoiceAmount } from '@/lib/invoice-balance';
-import { formatPaise } from '@/lib/utils';
-
-function InvoiceSheet({ invoice }: { invoice: WorkshopInvoiceDto }) {
-  const paid = invoice.paidAmountPaise || 0;
-  const draft = invoice.status === 'DRAFT';
-  return <article className="invoice-sheet relative overflow-hidden" style={{ background: 'white', color: 'black', font: '14px Arial, sans-serif', padding: 16 }}>
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.06]">
-      <SrmShieldWatermark className="h-56 w-48 grayscale" />
-    </div>
-    <div className="relative mb-2">
-      <SrmLogoHorizontal className="grayscale" />
-    </div>
-    <h2 style={{ fontSize: 22, fontWeight: 700 }}>{invoice.workshopName || 'Shree Ram Motors'}</h2>
-    <p>{invoice.workshopAddress}</p>
-    {invoice.gstin && <p>GSTIN {invoice.gstin}</p>}
-    <h3 style={{ fontSize: 18, fontWeight: 700, marginTop: 18 }}>
-      {draft ? 'Draft · Not a tax invoice' : invoice.gstin && invoice.gstEnabled ? 'Tax invoice' : 'Service invoice'}
-    </h3>
-    <p>{invoice.invoiceNumber} · {invoice.issueDate}</p>
-    {(invoice as { gstPricingMode?: string; gstExemptionReason?: string }).gstPricingMode && (
-      <p style={{ fontSize: 12 }}>
-        GST Mode: {(invoice as { gstPricingMode?: string }).gstPricingMode}
-        {(invoice as { gstExemptionReason?: string }).gstExemptionReason
-          ? ` (${(invoice as { gstExemptionReason?: string }).gstExemptionReason})`
-          : ''}
-      </p>
-    )}
-    <p>{invoice.saleSource === 'counter' ? 'Counter sale' : 'Job card ' + invoice.jobCardNumber}</p>
-    <p>{invoice.customerName}{invoice.saleSource === 'counter' ? '' : ' · ' + invoice.registrationNumber + ' · ' + invoice.carModel}</p>
-    <table style={{ borderCollapse: 'collapse', width: '100%', marginTop: 16 }}>
-      <thead><tr>
-        <th scope="col" style={{ textAlign: 'left', borderBottom: '1px solid black' }}>Description</th>
-        <th scope="col" style={{ textAlign: 'right', borderBottom: '1px solid black' }}>Qty / hours</th>
-        <th scope="col" style={{ textAlign: 'right', borderBottom: '1px solid black' }}>Amount</th>
-      </tr></thead>
-      <tbody>{invoice.items?.map((item, index) => <tr key={index}>
-        <td style={{ padding: '6px 6px 6px 0', overflowWrap: 'anywhere' }}>
-          {item.description}{item.customerSupplied ? ' (customer supplied)' : item.isLabor ? ' (labour)' : ''}
-        </td>
-        <td style={{ textAlign: 'right' }}>{item.hours || item.quantity}</td>
-        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{formatPaise(item.unitPricePaise * item.quantity)}</td>
-      </tr>)}</tbody>
-    </table>
-    <dl style={{ marginTop: 14, lineHeight: 1.6 }}>
-      {[
-        ['Subtotal', invoice.subtotalPaise],
-        ['Discount', -invoice.discountPaise],
-        [invoice.gstRatePercent === undefined ? 'GST' : 'GST (' + invoice.gstRatePercent + '%)', invoice.gstPaise],
-        ['Total', invoice.totalAmountPaise],
-        ...(invoice.creditAmountPaise ? [
-          ['Return credits', -invoice.creditAmountPaise], ['Net total', netInvoiceAmount(invoice)],
-        ] : []),
-        ['Paid', paid], ['Balance due', invoiceBalance(invoice)],
-      ].map(([label, value]) => <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-        <dt>{label}</dt><dd>{formatPaise(Number(value))}</dd>
-      </div>)}
-    </dl>
-    {!!invoice.counterReturns?.length && <div style={{ marginTop: 14 }}>
-      <strong>Return adjustments</strong>
-      {invoice.counterReturns.map(entry => <p key={entry.reference}>
-        {entry.quantity} × {entry.description} · Credit {formatPaise(entry.creditPaise)} · GST {formatPaise(entry.gstPaise)}
-        {entry.refundPaise > 0 ? ' · Refunded ' + formatPaise(entry.refundPaise) : ''}
-      </p>)}
-    </div>}
-    {invoice.invoiceTerms && <p style={{ marginTop: 14 }}>{invoice.invoiceTerms}</p>}
-  </article>;
-}
 
 export function InvoiceDocument({ invoice }: { invoice: WorkshopInvoiceDto }) {
-  const sheet = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const isDraft = invoice.status === 'DRAFT';
+  const isTaxInvoice = Boolean(invoice.gstEnabled && (invoice.gstRatePercent || 0) > 0 && invoice.gstin);
+  const docLabel = isDraft ? 'Draft Invoice' : isTaxInvoice ? 'Tax Invoice' : 'Service Invoice';
+  const items = invoice.items || [];
+  const parts = items.filter((i) => !i.isLabor);
+  const labour = items.filter((i) => i.isLabor);
+  const partsSubtotal = parts.reduce((s, p) => s + p.quantity * p.unitPricePaise, 0);
+  const labourSubtotal = labour.reduce((s, l) => s + l.quantity * l.unitPricePaise, 0);
+  const taxableValue = Math.max(0, invoice.subtotalPaise - invoice.discountPaise);
+  const showGstRows = Boolean(invoice.gstEnabled && ((invoice.gstRatePercent || 0) > 0 || invoice.gstPaise > 0));
+  const halfRate = (invoice.gstRatePercent || 0) / 2;
+  const cgstPaise = Math.floor(invoice.gstPaise / 2);
+  const sgstPaise = invoice.gstPaise - cgstPaise;
+  const paid = invoice.paidAmountPaise || 0;
+  const balance = invoiceBalance(invoice);
+  const netTotal = netInvoiceAmount(invoice);
 
-  function print() {
-    if (!sheet.current) return;
-    const popup = window.open('', '_blank', 'popup');
-    if (!popup) { setMessage('Allow pop-ups to print the invoice.'); return; }
-    popup.opener = null;
-    popup.document.title = invoice.invoiceNumber;
-    const style = popup.document.createElement('style');
-    style.textContent = '@page{size:A4;margin:12mm}body{margin:0}h2,h3,p,dd{margin:0}tr{break-inside:avoid}thead{display:table-header-group}';
-    popup.document.head.append(style);
-    popup.document.body.append(sheet.current.cloneNode(true));
-    popup.focus();
-    popup.print();
-  }
+  const extraHeaderLine = invoice.gstin && showGstRows
+    ? `GSTIN: ${invoice.gstin}  |  Place of Supply: Uttar Pradesh (09)`
+    : undefined;
 
-  async function download() {
-    if (!sheet.current) return;
-    setBusy(true);
-    setMessage('');
-    const printable = sheet.current.cloneNode(true) as HTMLDivElement;
-    printable.style.width = '700px';
-    try {
-      const { jsPDF } = await import('jspdf');
-      const pdf = new jsPDF({ format: 'a4', unit: 'mm' });
-      await pdf.html(printable, { x: 0, y: 0, width: 186, windowWidth: 700, margin: [12, 12, 12, 12],
-        autoPaging: 'text', html2canvas: { backgroundColor: '#fff' } });
-      pdf.save(invoice.invoiceNumber + '.pdf');
-    } catch {
-      setMessage('Could not generate the PDF. Try again or use A4 Print.');
-    } finally {
-      printable.remove();
-      setBusy(false);
-    }
-  }
+  return (
+    <A4DocumentShell
+      docLabel={docLabel}
+      docNumber={invoice.invoiceNumber}
+      dateLabel={invoice.issueDate}
+      statusLabel={invoice.status}
+      extraHeaderLine={extraHeaderLine}
+      customerName={invoice.customerName}
+      customerPhone={invoice.customerPhone}
+      vehicleReg={invoice.saleSource === 'counter' ? undefined : invoice.registrationNumber}
+      carModel={invoice.saleSource === 'counter' ? undefined : invoice.carModel}
+      includeOdometerOut={false}
+      bayOrAdvisor={invoice.saleSource === 'counter' ? 'Counter Sale' : `Job Card: ${invoice.jobCardNumber}`}
+      filename={`${invoice.invoiceNumber}.pdf`}
+      shareTitle={`${docLabel} ${invoice.invoiceNumber} — Shree Ram Motors`}
+      whatsappText={`Shree Ram Motors ${docLabel} ${invoice.invoiceNumber}: Total ${formatRs(netTotal)}, Paid ${formatRs(paid)}, Balance Due ${formatRs(balance)}.`}
+      whatsappPhone={invoice.customerPhone}
+    >
+      {/* Spare Parts Table */}
+      {parts.length > 0 && (
+        <>
+          <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', backgroundColor: '#ececec', border: '1px solid #111111', borderBottom: 'none', padding: '4.5px 8px' }}>
+            Spare Parts &amp; Consumables
+          </div>
+          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '8px', fontSize: '10.5px' }}>
+            <thead>
+              <tr>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'center', width: '32px' }}>#</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'left' }}>Description</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'right', width: '44px' }}>Qty</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'right', width: '84px' }}>Unit Rate</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'right', width: '92px' }}>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {parts.map((p, idx) => (
+                <tr key={idx}>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'center' }}>{idx + 1}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px' }}>
+                    {p.description}{p.customerSupplied ? ' (Customer supplied)' : ''}
+                  </td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'right' }}>{p.quantity}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatRs(p.unitPricePaise)}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{formatRs(p.quantity * p.unitPricePaise)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
 
-  return <div className="space-y-2">
-    <div ref={sheet} className="rounded-md border border-[#CBD5E1]"><InvoiceSheet invoice={invoice} /></div>
-    <div className="flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" onClick={print}>A4 Print</Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={download}>Download PDF</Button>
-    </div>
-    {message && <p role="alert">{message}</p>}
-  </div>;
+      {/* Labour Table */}
+      {labour.length > 0 && (
+        <>
+          <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', backgroundColor: '#ececec', border: '1px solid #111111', borderBottom: 'none', padding: '4.5px 8px' }}>
+            Labour &amp; Service Charges
+          </div>
+          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '8px', fontSize: '10.5px' }}>
+            <thead>
+              <tr>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'center', width: '32px' }}>#</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'left' }}>Service / Labour Description</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'center', width: '60px' }}>Hours</th>
+                <th style={{ border: '1px solid #111111', backgroundColor: '#f5f5f5', padding: '4.5px 6px', textAlign: 'right', width: '92px' }}>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {labour.map((l, idx) => (
+                <tr key={idx}>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'center' }}>{idx + 1}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px' }}>{l.description}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'center' }}>{l.hours ? `${l.hours}h` : '—'}</td>
+                  <td style={{ border: '1px solid #111111', padding: '4.5px 6px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{formatRs(l.quantity * l.unitPricePaise)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {/* Summary, Amount in Words, Payment Details & Terms */}
+      <div className="srm-avoid-break" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '8px' }}>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div style={{ border: '1px solid #111111', padding: '6px 8px', fontSize: '9.8px' }}>
+            <strong>Amount in Words:</strong> {paiseToWords(netTotal)}
+          </div>
+          <div style={{ border: '1px solid #111111', padding: '6px 8px', fontSize: '9.8px' }}>
+            <strong>Payment Status:</strong> {balance <= 0 ? 'PAID' : paid > 0 ? 'PARTIALLY PAID' : 'UNPAID'} · Paid: <strong>{formatRs(paid)}</strong> · Balance Due: <strong>{formatRs(balance)}</strong>
+            {invoice.dueDate && <span> · Due: {invoice.dueDate}</span>}
+          </div>
+          {!!invoice.counterReturns?.length && (
+            <div style={{ border: '1px solid #111111', padding: '6px 8px', fontSize: '9.5px' }}>
+              <strong>Return Adjustments:</strong>
+              {invoice.counterReturns.map((entry) => (
+                <div key={entry.reference}>
+                  {entry.quantity} × {entry.description} · Credit {formatRs(entry.creditPaise)}
+                  {entry.gstPaise > 0 ? ` · GST ${formatRs(entry.gstPaise)}` : ''}
+                  {entry.refundPaise > 0 ? ` · Refunded ${formatRs(entry.refundPaise)}` : ''}
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ border: '1px solid #111111', padding: '6px 8px', fontSize: '9.5px' }}>
+            <strong>Terms &amp; Conditions:</strong>
+            <ul style={{ paddingLeft: '15px', margin: '3px 0 0 0' }}>
+              {!showGstRows && <li>Non-GST service invoice (GST not charged on this document).</li>}
+              <li>{invoice.invoiceTerms || 'All work carried out per approved digital job card.'}</li>
+              <li>Subject to Prayagraj, Uttar Pradesh jurisdiction.</li>
+            </ul>
+          </div>
+        </div>
+
+        <table style={{ width: '268px', borderCollapse: 'collapse', fontSize: '10.5px' }}>
+          <tbody>
+            {parts.length > 0 && (
+              <tr>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Parts Subtotal</td>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(partsSubtotal)}</td>
+              </tr>
+            )}
+            {labour.length > 0 && (
+              <tr>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Labour Subtotal</td>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(labourSubtotal)}</td>
+              </tr>
+            )}
+            {invoice.discountPaise > 0 && (
+              <tr>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Discount</td>
+                <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(-invoice.discountPaise)}</td>
+              </tr>
+            )}
+            {showGstRows && (
+              <>
+                <tr>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Taxable Value</td>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(taxableValue)}</td>
+                </tr>
+                <tr>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>CGST @ {halfRate}%</td>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(cgstPaise)}</td>
+                </tr>
+                <tr>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>SGST @ {halfRate}%</td>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(sgstPaise)}</td>
+                </tr>
+              </>
+            )}
+            <tr>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px', backgroundColor: '#ececec', fontWeight: 800 }}>
+                {showGstRows ? 'Grand Total (Incl. GST)' : 'Grand Total'}
+              </td>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px', backgroundColor: '#ececec', fontWeight: 800, textAlign: 'right' }}>
+                {formatRs(invoice.totalAmountPaise)}
+              </td>
+            </tr>
+            {Boolean(invoice.creditAmountPaise) && (
+              <>
+                <tr>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Return Credits</td>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(-(invoice.creditAmountPaise || 0))}</td>
+                </tr>
+                <tr>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', fontWeight: 700 }}>Net Total</td>
+                  <td style={{ border: '1px solid #111111', padding: '4px 7px', fontWeight: 700, textAlign: 'right' }}>{formatRs(netTotal)}</td>
+                </tr>
+              </>
+            )}
+            <tr>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px' }}>Amount Paid</td>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px', textAlign: 'right' }}>{formatRs(paid)}</td>
+            </tr>
+            <tr>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px', fontWeight: 700 }}>Balance Due</td>
+              <td style={{ border: '1px solid #111111', padding: '4px 7px', fontWeight: 700, textAlign: 'right' }}>{formatRs(balance)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Signatures */}
+      <div className="srm-avoid-break" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', marginTop: '8px' }}>
+        <div style={{ borderTop: '1px solid #111111', paddingTop: '4px', fontSize: '10px', textAlign: 'center', marginTop: '24px' }}>
+          Customer Signature (Vehicle Received in Good Order)
+        </div>
+        <div style={{ borderTop: '1px solid #111111', paddingTop: '4px', fontSize: '10px', textAlign: 'center', marginTop: '24px' }}>
+          For Shree Ram Motors (Authorized Signatory)
+        </div>
+      </div>
+    </A4DocumentShell>
+  );
 }

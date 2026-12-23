@@ -18,6 +18,7 @@ import { getWhatsAppEnquiryUrl, WORKSHOP_CONFIG } from '@/lib/config';
 import { TRACKING_STAGE_LABELS } from '@/lib/i18n/public-translations';
 import { useLanguage } from '@/components/public/language-context';
 import { formatPaise } from '@/lib/utils';
+import { validateIndianMobile } from '@/lib/validation';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -100,6 +101,7 @@ function TrackServiceContent() {
   } | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState('');
+  const [fieldErrors, setFieldErrors] = React.useState<{ code?: string; phone?: string }>({});
   const [result, setResult] = React.useState<TrackedServiceResult | null>(null);
   const [decisionBusy, setDecisionBusy] = React.useState(false);
 
@@ -131,25 +133,36 @@ function TrackServiceContent() {
   const performLookup = React.useCallback(
     async (lookupCode: string, lookupPhone: string, action?: 'APPROVE_ESTIMATE') => {
       setErrorMsg('');
-      const cleanDigits = lookupPhone.replace(/\D/g, '');
-      if (!lookupCode.trim()) {
-        setErrorMsg(
+      const cleanCode = lookupCode.trim();
+      const phoneRes = validateIndianMobile(lookupPhone, {
+        required: true,
+        allowLast4: true,
+        lang,
+      });
+      const nextErrors: { code?: string; phone?: string } = {};
+      if (!cleanCode || cleanCode.replace(/[^A-Z0-9]/gi, '').length < 4) {
+        nextErrors.code =
           lang === 'hi'
-            ? 'कृपया बुकिंग कोड, जॉब कार्ड नंबर या गाड़ी का नंबर डालें।'
-            : 'Please enter your Booking Code, Job Card Number, or Vehicle Number.',
-        );
+            ? 'कृपया सही बुकिंग कोड, जॉब कार्ड नंबर या गाड़ी का नंबर डालें।'
+            : 'Please enter a valid Booking Code, Job Card Number, or Vehicle Number.';
+      }
+      if (!phoneRes.valid) {
+        nextErrors.phone =
+          phoneRes.error ||
+          (lang === 'hi'
+            ? 'सत्यापन के लिए मोबाइल नंबर के आखिरी 4 अंक या पूरा नंबर डालें।'
+            : 'Enter your registered 10-digit mobile number or its last 4 digits.');
+      }
+      setFieldErrors(nextErrors);
+      if (nextErrors.code) {
         codeRef.current?.focus();
         return;
       }
-      if (cleanDigits.length < 4) {
-        setErrorMsg(
-          lang === 'hi'
-            ? 'सत्यापन के लिए अपने मोबाइल नंबर के कम से कम आखिरी 4 अंक डालें।'
-            : 'Please enter your registered mobile number or at least its last 4 digits.',
-        );
+      if (nextErrors.phone) {
         phoneRef.current?.focus();
         return;
       }
+      const cleanDigits = phoneRes.value;
 
       if (action) setDecisionBusy(true);
       else setLoading(true);
@@ -245,7 +258,11 @@ function TrackServiceContent() {
                     enterKeyHint="next"
                     placeholder={copy.track.refPlaceholder}
                     value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                    error={fieldErrors.code}
+                    onChange={(e) => {
+                      setCode(e.target.value.toUpperCase());
+                      if (fieldErrors.code) setFieldErrors((prev) => ({ ...prev, code: undefined }));
+                    }}
                     className="min-h-[48px]"
                   />
                 </div>
@@ -262,7 +279,11 @@ function TrackServiceContent() {
                     enterKeyHint="done"
                     placeholder={copy.track.phonePlaceholder}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    error={fieldErrors.phone}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                    }}
                     className="min-h-[48px]"
                   />
                 </div>

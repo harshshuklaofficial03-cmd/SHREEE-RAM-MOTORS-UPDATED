@@ -21,6 +21,14 @@ import {
 } from '@/components/ui/table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatPaise } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateMoneyRupees,
+} from '@/lib/validation';
 import type { InventoryItemDto } from '@/lib/auth/redaction';
 
 export function InventoryClient() {
@@ -41,6 +49,12 @@ export function InventoryClient() {
     costPriceRupees: '',
     unitPriceRupees: '',
   });
+  const [skuErrors, setSkuErrors] = useState<Record<string, string>>({});
+  const [skuModalError, setSkuModalError] = useState('');
+  const [restockErrors, setRestockErrors] = useState<Record<string, string>>({});
+  const [restockModalError, setRestockModalError] = useState('');
+  const [consumeErrors, setConsumeErrors] = useState<Record<string, string>>({});
+  const [consumeModalError, setConsumeModalError] = useState('');
 
   const [newSku, setNewSku] = useState({
     barcode: '',
@@ -78,9 +92,37 @@ export function InventoryClient() {
     return () => { clearTimeout(timer); inventoryRequest.current?.abort(); };
   }, [loadInventory]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const barcodeParam = (params.get('barcode') || '').trim();
+    if (barcodeParam) {
+      setSearch(barcodeParam);
+      if (isAdmin) {
+        setNewSku(current => ({ ...current, barcode: barcodeParam }));
+        setAddModalOpen(true);
+      }
+    }
+  }, [isAdmin]);
+
   const handleConsumeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!consumeTarget) return;
+    setConsumeModalError('');
+    const nextErrors: Record<string, string> = {};
+    if (!consumeJobCard.trim()) nextErrors.jobCardNumber = 'Job card number is required.';
+    const qtyRes = validateIntegerInput(consumeQty, {
+      labelEn: 'Consume quantity',
+      min: 1,
+      max: Math.max(1, consumeTarget.quantityInStock),
+      required: true,
+    });
+    collectFieldError(nextErrors, 'quantity', qtyRes);
+    setConsumeErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, { jobCardNumber: 'issue-jc', quantity: 'issue-qty' });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/inventory', {
       method: 'PATCH',
@@ -88,44 +130,85 @@ export function InventoryClient() {
       body: JSON.stringify({
         action: 'CONSUME',
         id: consumeTarget.id,
-        quantity: consumeQty,
-        jobCardNumber: consumeJobCard,
+        quantity: qtyRes.value,
+        jobCardNumber: consumeJobCard.trim(),
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to issue spare part');
+      if (json.error?.fields) setConsumeErrors(json.error.fields);
+      setConsumeModalError(json.error?.message || 'Unable to issue spare part');
     } else {
-      setFeedback(`Issued ${consumeQty}x ${consumeTarget.partNumber} to ${consumeJobCard}.`);
+      setFeedback(`Issued ${qtyRes.value}x ${consumeTarget.partNumber} to ${consumeJobCard}.`);
       setConsumeTarget(null);
+      setConsumeErrors({});
+      setConsumeModalError('');
       loadInventory();
     }
   };
 
   const handleAdminCreateSku = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSkuModalError('');
+    const nextErrors: Record<string, string> = {};
+    const partNum = newSku.partNumber.trim().toUpperCase();
+    if (!partNum || partNum.length > 60 || !/^[A-Z0-9._\-/]+$/.test(partNum)) {
+      nextErrors.partNumber = 'Enter a valid alphanumeric part number / SKU (no spaces).';
+    }
+    const nameRes = validateMeaningfulText(newSku.name, { labelEn: 'Part description', minLen: 2, maxLen: 120, minLetters: 1 });
+    const costRes = validateMoneyRupees(newSku.costPriceRupees === '' ? '0' : newSku.costPriceRupees, {
+      labelEn: 'Purchase cost (₹)',
+      allowZero: true,
+      required: false,
+    });
+    const sellRes = validateMoneyRupees(newSku.unitPriceRupees, { labelEn: 'Customer selling price (₹)', allowZero: false });
+    const reorderRes = validateIntegerInput(newSku.reorderLevel || '4', { labelEn: 'Reorder level', min: 1, max: 100000 });
+    const supplierVal = newSku.supplier.trim() || 'Primary Vendor';
+    const supRes = validateMeaningfulName(supplierVal, { labelEn: 'Supplier name', minLen: 2, maxLen: 120 });
+
+    collectFieldError(nextErrors, 'name', nameRes);
+    collectFieldError(nextErrors, 'costPricePaise', costRes);
+    collectFieldError(nextErrors, 'unitPricePaise', sellRes);
+    collectFieldError(nextErrors, 'reorderLevel', reorderRes);
+    if (newSku.supplier.trim()) collectFieldError(nextErrors, 'supplier', supRes);
+    setSkuErrors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        partNumber: 'sku-num',
+        name: 'sku-name',
+        costPricePaise: 'sku-cost',
+        unitPricePaise: 'sku-sell',
+        supplier: 'sku-sup',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/inventory', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        barcode: newSku.barcode,
-        partNumber: newSku.partNumber,
-        name: newSku.name,
+        barcode: newSku.barcode.trim(),
+        partNumber: partNum,
+        name: nameRes.value,
         category: newSku.category,
-        reorderLevel: Number(newSku.reorderLevel) || 4,
-        costPricePaise: Math.round((Number(newSku.costPriceRupees) || 0) * 100),
-        unitPricePaise: Math.round((Number(newSku.unitPriceRupees) || 0) * 100),
-        supplier: newSku.supplier,
-        shelfLocation: newSku.shelfLocation,
+        reorderLevel: reorderRes.value,
+        costPricePaise: costRes.value,
+        unitPricePaise: sellRes.value,
+        supplier: supRes.value,
+        shelfLocation: newSku.shelfLocation.trim() || 'Rack A-2',
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to create SKU');
+      if (json.error?.fields) setSkuErrors(json.error.fields);
+      setSkuModalError(json.error?.message || 'Unable to create SKU');
     } else {
       setFeedback(`Added SKU ${json.data.partNumber} to workshop inventory.`);
       setAddModalOpen(false);
+      setSkuErrors({});
+      setSkuModalError('');
       loadInventory();
     }
   };
@@ -133,6 +216,18 @@ export function InventoryClient() {
   const handleAdminRestockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restockTarget) return;
+    setRestockModalError('');
+    const nextErrors: Record<string, string> = {};
+    const costRes = validateMoneyRupees(restockForm.costPriceRupees, { labelEn: 'Purchase cost (₹)', allowZero: true });
+    const sellRes = validateMoneyRupees(restockForm.unitPriceRupees, { labelEn: 'Selling price (₹)', allowZero: false });
+    collectFieldError(nextErrors, 'costPricePaise', costRes);
+    collectFieldError(nextErrors, 'unitPricePaise', sellRes);
+    setRestockErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, { costPricePaise: 'rst-cost', unitPricePaise: 'rst-sell' });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/inventory', {
       method: 'PATCH',
@@ -140,16 +235,19 @@ export function InventoryClient() {
       body: JSON.stringify({
         action: 'RESTOCK_OR_UPDATE',
         id: restockTarget.id,
-        costPricePaise: Math.round((Number(restockForm.costPriceRupees) || 0) * 100),
-        unitPricePaise: Math.round((Number(restockForm.unitPriceRupees) || 0) * 100),
+        costPricePaise: costRes.value,
+        unitPricePaise: sellRes.value,
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to update stock & cost pricing');
+      if (json.error?.fields) setRestockErrors(json.error.fields);
+      setRestockModalError(json.error?.message || 'Unable to update stock & cost pricing');
     } else {
       setFeedback(`Admin updated stock & pricing for ${restockTarget.partNumber}.`);
       setRestockTarget(null);
+      setRestockErrors({});
+      setRestockModalError('');
       loadInventory();
     }
   };
@@ -355,14 +453,23 @@ export function InventoryClient() {
           title={`Issue Spare Part — ${consumeTarget.partNumber}`}
           description={`${consumeTarget.name} • Available: ${consumeTarget.quantityInStock} units`}
         >
-          <form onSubmit={handleConsumeSubmit} className="space-y-3">
+          <form onSubmit={handleConsumeSubmit} noValidate className="space-y-3">
+            {consumeModalError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {consumeModalError}
+              </p>
+            )}
             <div>
               <Label htmlFor="issue-jc">Job Card Reference</Label>
               <Input
                 id="issue-jc"
                 required
                 value={consumeJobCard}
-                onChange={(e) => setConsumeJobCard(e.target.value)}
+                error={consumeErrors.jobCardNumber}
+                onChange={(e) => {
+                  setConsumeJobCard(e.target.value);
+                  if (consumeErrors.jobCardNumber) setConsumeErrors({ ...consumeErrors, jobCardNumber: '' });
+                }}
               />
             </div>
             <div>
@@ -374,7 +481,11 @@ export function InventoryClient() {
                 max={consumeTarget.quantityInStock}
                 required
                 value={consumeQty}
-                onChange={(e) => setConsumeQty(Number(e.target.value) || 1)}
+                error={consumeErrors.quantity}
+                onChange={(e) => {
+                  setConsumeQty(Number(e.target.value));
+                  if (consumeErrors.quantity) setConsumeErrors({ ...consumeErrors, quantity: '' });
+                }}
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -397,7 +508,12 @@ export function InventoryClient() {
           title="Add Spare Part SKU (Admin)"
           description="New products start at zero stock. Confirm a supplier receipt to add units."
         >
-          <form onSubmit={handleAdminCreateSku} className="space-y-3">
+          <form onSubmit={handleAdminCreateSku} noValidate className="space-y-3">
+            {skuModalError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {skuModalError}
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="inventory-barcode">Barcode</Label>
@@ -411,7 +527,11 @@ export function InventoryClient() {
                   id="sku-num"
                   required
                   value={newSku.partNumber}
-                  onChange={(e) => setNewSku({ ...newSku, partNumber: e.target.value })}
+                  error={skuErrors.partNumber}
+                  onChange={(e) => {
+                    setNewSku({ ...newSku, partNumber: e.target.value.toUpperCase() });
+                    if (skuErrors.partNumber) setSkuErrors({ ...skuErrors, partNumber: '' });
+                  }}
                   placeholder="SRM-FLT-882"
                 />
               </div>
@@ -437,7 +557,11 @@ export function InventoryClient() {
                 id="sku-name"
                 required
                 value={newSku.name}
-                onChange={(e) => setNewSku({ ...newSku, name: e.target.value })}
+                error={skuErrors.name}
+                onChange={(e) => {
+                  setNewSku({ ...newSku, name: e.target.value });
+                  if (skuErrors.name) setSkuErrors({ ...skuErrors, name: '' });
+                }}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -446,9 +570,15 @@ export function InventoryClient() {
                 <Input
                   id="sku-cost"
                   type="number"
+                  min={0}
+                  step="0.01"
                   required
                   value={newSku.costPriceRupees}
-                  onChange={(e) => setNewSku({ ...newSku, costPriceRupees: e.target.value })}
+                  error={skuErrors.costPricePaise}
+                  onChange={(e) => {
+                    setNewSku({ ...newSku, costPriceRupees: e.target.value });
+                    if (skuErrors.costPricePaise) setSkuErrors({ ...skuErrors, costPricePaise: '' });
+                  }}
                 />
               </div>
               <div>
@@ -456,9 +586,15 @@ export function InventoryClient() {
                 <Input
                   id="sku-sell"
                   type="number"
+                  min="0.01"
+                  step="0.01"
                   required
                   value={newSku.unitPriceRupees}
-                  onChange={(e) => setNewSku({ ...newSku, unitPriceRupees: e.target.value })}
+                  error={skuErrors.unitPricePaise}
+                  onChange={(e) => {
+                    setNewSku({ ...newSku, unitPriceRupees: e.target.value });
+                    if (skuErrors.unitPricePaise) setSkuErrors({ ...skuErrors, unitPricePaise: '' });
+                  }}
                 />
               </div>
             </div>
@@ -468,7 +604,11 @@ export function InventoryClient() {
                 <Input
                   id="sku-sup"
                   value={newSku.supplier}
-                  onChange={(e) => setNewSku({ ...newSku, supplier: e.target.value })}
+                  error={skuErrors.supplier}
+                  onChange={(e) => {
+                    setNewSku({ ...newSku, supplier: e.target.value });
+                    if (skuErrors.supplier) setSkuErrors({ ...skuErrors, supplier: '' });
+                  }}
                 />
               </div>
             </div>
@@ -491,17 +631,26 @@ export function InventoryClient() {
           onClose={() => setRestockTarget(null)}
           title={`Admin Pricing — ${restockTarget.partNumber}`}
         >
-          <form onSubmit={handleAdminRestockSubmit} className="space-y-3">
+          <form onSubmit={handleAdminRestockSubmit} noValidate className="space-y-3">
+            {restockModalError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {restockModalError}
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="rst-cost">Purchase Cost Price (₹)</Label>
                 <Input
                   id="rst-cost"
                   type="number"
+                  min={0}
+                  step="0.01"
                   value={restockForm.costPriceRupees}
-                  onChange={(e) =>
-                    setRestockForm({ ...restockForm, costPriceRupees: e.target.value })
-                  }
+                  error={restockErrors.costPricePaise}
+                  onChange={(e) => {
+                    setRestockForm({ ...restockForm, costPriceRupees: e.target.value });
+                    if (restockErrors.costPricePaise) setRestockErrors({ ...restockErrors, costPricePaise: '' });
+                  }}
                 />
               </div>
               <div>
@@ -509,10 +658,14 @@ export function InventoryClient() {
                 <Input
                   id="rst-sell"
                   type="number"
+                  min="0.01"
+                  step="0.01"
                   value={restockForm.unitPriceRupees}
-                  onChange={(e) =>
-                    setRestockForm({ ...restockForm, unitPriceRupees: e.target.value })
-                  }
+                  error={restockErrors.unitPricePaise}
+                  onChange={(e) => {
+                    setRestockForm({ ...restockForm, unitPriceRupees: e.target.value });
+                    if (restockErrors.unitPricePaise) setRestockErrors({ ...restockErrors, unitPricePaise: '' });
+                  }}
                 />
               </div>
             </div>

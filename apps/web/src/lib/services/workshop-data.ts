@@ -19,6 +19,13 @@ import {
   type ManagerDailyOpsReportDto,
 } from '@/lib/auth/redaction';
 import {
+  type AdminProfitabilityReportDto,
+  type CustomerProfileDto,
+  type CustomerVehicleHistoryDto,
+  type CustomerVisitRecordDto,
+  type DateProfitSummaryDto,
+  type InvoiceProfitLineDto,
+  type InvoiceProfitRowDto,
   type RepairEstimate,
   type WorkshopBookingDto,
   type WorkshopCustomerRecord,
@@ -37,9 +44,11 @@ import { CustomerModel } from '@/lib/db/models/customer.model';
 import { EstimateModel, type IEstimate } from '@/lib/db/models/estimate.model';
 import { ExpenseModel, type ExpenseCategory } from '@/lib/db/models/expense.model';
 import { StockMovementModel } from '@/lib/db/models/stock-movement.model';
+import { SupplierPurchaseModel } from '@/lib/db/models/purchase.model';
 import { InventoryItemModel, type StockLevel } from '@/lib/db/models/inventory.model';
 import { InvoiceModel, type IInvoice, type InvoiceStatus } from '@/lib/db/models/invoice.model';
 import { JobCardModel, type IJobCardReservation, type JobCardStatus } from '@/lib/db/models/job-card.model';
+import { CustomerFeedbackModel } from '@/lib/db/models/feedback.model';
 import { PaymentModel, type PaymentMethod } from '@/lib/db/models/payment.model';
 import { VehicleModel, type FuelType } from '@/lib/db/models/vehicle.model';
 import {
@@ -49,8 +58,15 @@ import {
   listMechanics,
   recordAuditLog,
 } from '@/lib/services/workshop-store';
-import { counterReturnAmounts, netInvoiceAmount, roundProportion } from '@/lib/invoice-balance';
+import { counterReturnAmounts, invoiceBalance, netInvoiceAmount, roundProportion } from '@/lib/invoice-balance';
 import { escapeRegex } from '@/lib/utils';
+import {
+  validateEmailAddress,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 
 export class WorkshopOperationError extends Error {
   readonly status: number;
@@ -65,9 +81,8 @@ export class WorkshopOperationError extends Error {
 }
 
 export function normalizePhone10(raw: string): string {
-  const digits = String(raw || '').replace(/\D/g, '');
-  const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
-  return /^[6-9]\d{9}$/.test(last10) ? last10 : '';
+  const res = validateIndianMobile(raw, { required: true });
+  return res.valid ? res.value : '';
 }
 
 export function formatDisplayPhone(raw: string): string {
@@ -307,7 +322,9 @@ function mapJobCardDoc(doc: {
   status: JobCardStatus;
   complaintNotes?: string | null;
   diagnosisNotes?: string | null;
+  workPerformed?: string | null;
   items?: Array<{
+    _id?: { toString(): string };
     customerSupplied?: boolean;
     partNumber?: string | null;
     description: string;
@@ -318,6 +335,7 @@ function mapJobCardDoc(doc: {
   }>;
   supervisorName?: string | null;
   assignedMechanicName?: string | null;
+  gstEnabled?: boolean | null;
   estimateStatus?: 'none' | 'sent' | 'approved' | 'rejected';
   estimatedCompletion?: Date | null;
   estimatedCompletionLabel?: string | null;
@@ -348,8 +366,9 @@ function mapJobCardDoc(doc: {
   const laborItems = items
     .filter((item) => item.isLabor)
     .map((item) => ({
+      id: item._id ? item._id.toString() : undefined,
       description: item.description,
-      hours: item.hours || 1,
+      hours: item.hours ?? null,
       amountPaise: item.unitPricePaise * item.quantity,
     }));
 
@@ -373,10 +392,14 @@ function mapJobCardDoc(doc: {
     status: JOB_STATUS_DB_TO_UI[doc.status] || 'INSPECTION',
     complaintNotes: doc.complaintNotes || '',
     diagnosisNotes: doc.diagnosisNotes || 'Pending technician inspection checklist.',
+    workPerformed: doc.workPerformed || '',
     partsUsed,
     laborItems,
     supervisorName: doc.supervisorName || 'Workshop Manager',
     assignedMechanicName: doc.assignedMechanicName || undefined,
+    hasCustomerLink: Boolean(doc.customerId),
+    hasVehicleLink: Boolean(doc.vehicleId),
+    gstEnabled: typeof doc.gstEnabled === 'boolean' ? doc.gstEnabled : undefined,
     estimateStatus: doc.estimateStatus || 'none',
     estimatedCompletion:
       doc.estimatedCompletionLabel ||
@@ -871,21 +894,50 @@ export async function updateDashboardBookingStatus(
 
 // ── CUSTOMERS ───────────────────────────────────────────────
 
+function parseIstDateBounds(from?: string, to?: string): { start?: Date; end?: Date } {
+  const start = from && /^\d{4}-\d{2}-\d{2}$/.test(from)
+    ? new Date(`${from}T00:00:00.000+05:30`)
+    : undefined;
+  const end = to && /^\d{4}-\d{2}-\d{2}$/.test(to)
+    ? new Date(`${to}T23:59:59.999+05:30`)
+    : undefined;
+  return {
+    start: start && Number.isFinite(start.getTime()) ? start : undefined,
+    end: end && Number.isFinite(end.getTime()) ? end : undefined,
+  };
+}
+
 export async function listDashboardCustomers(
   query: string,
   role: UserRole,
-  pagination?: PaginationParams,
+  pagination?: PaginationParams & { from?: string; to?: string },
 ): Promise<PaginatedResult<CustomerDto>> {
   const mode = await requireStorageMode();
   const q = query.trim();
   const { page, limit, skip } = normalizePagination(pagination);
+  const { start, end } = parseIstDateBounds(pagination?.from, pagination?.to);
 
   if (mode === 'mongodb') {
     await connectToDatabase();
-    const filter: Record<string, unknown> = {};
+    const andClauses: Record<string, unknown>[] = [];
     if (q) {
       const safe = escapeRegex(q);
       const digits = q.replace(/\D/g, '');
+      const regCompact = q.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const vehicleOr: Record<string, unknown>[] = [
+        { registrationNumber: { $regex: safe, $options: 'i' } },
+      ];
+      if (regCompact.length >= 2) {
+        const compactRegex = new RegExp(
+          regCompact.split('').map(escapeRegex).join('[\\s-]*'),
+          'i',
+        );
+        vehicleOr.push({ registrationNumber: compactRegex });
+      }
+      const matchingVehicleCustomerIds = await VehicleModel.find({ $or: vehicleOr })
+        .distinct('customerId')
+        .maxTimeMS(DB_QUERY_TIMEOUT_MS);
+
       const orClauses: Record<string, unknown>[] = [
         { fullName: { $regex: safe, $options: 'i' } },
         { email: { $regex: safe, $options: 'i' } },
@@ -893,8 +945,27 @@ export async function listDashboardCustomers(
       if (digits) {
         orClauses.push({ phone: { $regex: escapeRegex(digits), $options: 'i' } });
       }
-      filter.$or = orClauses;
+      if (matchingVehicleCustomerIds.length > 0) {
+        orClauses.push({ _id: { $in: matchingVehicleCustomerIds } });
+      }
+      andClauses.push({ $or: orClauses });
     }
+
+    if (start || end) {
+      const dateRange: Record<string, Date> = {};
+      if (start) dateRange.$gte = start;
+      if (end) dateRange.$lte = end;
+      andClauses.push({
+        $or: [
+          { lastVisit: dateRange },
+          { lastVisit: { $exists: false }, createdAt: dateRange },
+          { lastVisit: null, createdAt: dateRange },
+        ],
+      });
+    }
+
+    const filter: Record<string, unknown> =
+      andClauses.length === 1 ? andClauses[0]! : andClauses.length > 1 ? { $and: andClauses } : {};
 
     const [docs, total] = await Promise.all([
       CustomerModel.find(filter)
@@ -991,10 +1062,186 @@ export async function listDashboardCustomers(
   );
 }
 
+export async function getDashboardCustomerProfile(
+  customerId: string,
+  role: UserRole,
+  options?: { from?: string; to?: string },
+): Promise<CustomerProfileDto> {
+  if (!mongoose.isObjectIdOrHexString(customerId)) {
+    throw new WorkshopOperationError(400, 'INVALID_ID', 'Invalid customer ID');
+  }
+  if ((await requireStorageMode()) !== 'mongodb') {
+    throw new WorkshopOperationError(503, 'MONGODB_REQUIRED', 'Customer profile history requires MongoDB');
+  }
+  await connectToDatabase();
+
+  const customer = await CustomerModel.findById(customerId).maxTimeMS(DB_QUERY_TIMEOUT_MS).lean();
+  if (!customer) {
+    throw new WorkshopOperationError(404, 'NOT_FOUND', 'Customer not found');
+  }
+
+  const { start, end } = parseIstDateBounds(options?.from, options?.to);
+  const jobCardFilter: Record<string, unknown> = { customerId: customer._id };
+  if (start || end) {
+    const range: Record<string, Date> = {};
+    if (start) range.$gte = start;
+    if (end) range.$lte = end;
+    jobCardFilter.createdAt = range;
+  }
+
+  const [vehicles, jobCards, allCustomerInvoices] = await Promise.all([
+    VehicleModel.find({ customerId: customer._id })
+      .sort({ lastServiceDate: -1, createdAt: -1 })
+      .maxTimeMS(DB_QUERY_TIMEOUT_MS)
+      .lean(),
+    JobCardModel.find(jobCardFilter)
+      .populate('customerId', 'fullName phone')
+      .populate('vehicleId', 'registrationNumber make model year')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .maxTimeMS(DB_QUERY_TIMEOUT_MS)
+      .lean(),
+    InvoiceModel.find({ customerId: customer._id, status: { $ne: 'cancelled' } })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .maxTimeMS(DB_QUERY_TIMEOUT_MS)
+      .lean(),
+  ]);
+
+  const jobCardIds = jobCards.map((j) => j._id);
+  const estimates = jobCardIds.length
+    ? await EstimateModel.find({ jobCardId: { $in: jobCardIds }, revision: { $gt: 0 } })
+        .maxTimeMS(DB_QUERY_TIMEOUT_MS)
+        .lean()
+    : [];
+
+  const estimateByJobId = new Map(estimates.map((e) => [String(e.jobCardId), repairEstimateDto(e)]));
+  const invoiceByJobId = new Map<string, WorkshopInvoiceDto>();
+  for (const inv of allCustomerInvoices) {
+    if (inv.jobCardId) {
+      invoiceByJobId.set(String(inv.jobCardId), mapInvoiceDoc(inv));
+    }
+  }
+
+  const toVisitRecord = (jc: (typeof jobCards)[number]): CustomerVisitRecordDto => {
+    const mappedCard = mapJobCardDoc(jc);
+    const estimate = estimateByJobId.get(jc._id.toString()) || null;
+    const invoice = invoiceByJobId.get(jc._id.toString()) || null;
+    let paymentStatus: CustomerVisitRecordDto['paymentStatus'] = 'NO_INVOICE';
+    if (invoice) {
+      const bal = invoiceBalance(invoice);
+      if (bal <= 0 || invoice.status === 'PAID') paymentStatus = 'PAID';
+      else if ((invoice.paidAmountPaise || 0) > 0) paymentStatus = 'PARTIAL';
+      else paymentStatus = 'UNPAID';
+    }
+    return { jobCard: mappedCard, estimate, invoice, paymentStatus };
+  };
+
+  const visitsByVehicleId = new Map<string, CustomerVisitRecordDto[]>();
+  const unlinkedVisits: CustomerVisitRecordDto[] = [];
+
+  for (const jc of jobCards) {
+    const visit = toVisitRecord(jc);
+    const rawVehId =
+      jc.vehicleId && typeof jc.vehicleId === 'object' && '_id' in jc.vehicleId
+        ? String((jc.vehicleId as { _id: unknown })._id)
+        : jc.vehicleId
+          ? String(jc.vehicleId)
+          : '';
+    if (rawVehId && vehicles.some((v) => v._id.toString() === rawVehId)) {
+      const list = visitsByVehicleId.get(rawVehId) || [];
+      list.push(visit);
+      visitsByVehicleId.set(rawVehId, list);
+    } else {
+      const matchedVeh = vehicles.find(
+        (v) => v.registrationNumber.toUpperCase() === (jc.registrationNumber || '').toUpperCase(),
+      );
+      if (matchedVeh) {
+        const list = visitsByVehicleId.get(matchedVeh._id.toString()) || [];
+        list.push(visit);
+        visitsByVehicleId.set(matchedVeh._id.toString(), list);
+      } else {
+        unlinkedVisits.push(visit);
+      }
+    }
+  }
+
+  const vehicleHistories: CustomerVehicleHistoryDto[] = vehicles.map((v) => ({
+    vehicle: {
+      id: v._id.toString(),
+      registrationNumber: v.registrationNumber,
+      make: v.make,
+      model: v.model,
+      year: v.year,
+      fuelType: (v.fuelType || 'PETROL') as WorkshopVehicleDto['fuelType'],
+      color: v.color || '',
+      odometerKm: v.odometerKm || 0,
+      ownerName: customer.fullName,
+      ownerPhone: formatDisplayPhone(customer.phone),
+      lastServiceDate: (v.lastServiceDate || v.createdAt || new Date()).toISOString().slice(0, 10),
+    },
+    visits: visitsByVehicleId.get(v._id.toString()) || [],
+  }));
+
+  let adminSummary: CustomerProfileDto['adminSummary'];
+  if (role === 'OWNER') {
+    let lifetimeSpendPaise = 0;
+    let outstandingBalancePaise = 0;
+    let totalBilledPaise = 0;
+    let paidInvoicesCount = 0;
+    let unpaidInvoicesCount = 0;
+
+    for (const invDoc of allCustomerInvoices) {
+      const inv = mapInvoiceDoc(invDoc);
+      const net = netInvoiceAmount(inv);
+      const bal = invoiceBalance(inv);
+      totalBilledPaise += net;
+      if ((inv.paidAmountPaise || 0) > 0) {
+        lifetimeSpendPaise += inv.paidAmountPaise || 0;
+      } else if (inv.status === 'PAID') {
+        lifetimeSpendPaise += net;
+      }
+      if (inv.status !== 'DRAFT' && bal > 0) {
+        outstandingBalancePaise += bal;
+        unpaidInvoicesCount += 1;
+      } else if (inv.status === 'PAID' || (inv.status !== 'DRAFT' && bal <= 0)) {
+        paidInvoicesCount += 1;
+      }
+    }
+
+    adminSummary = {
+      lifetimeSpendPaise,
+      outstandingBalancePaise,
+      totalBilledPaise,
+      totalVisits: jobCards.length,
+      paidInvoicesCount,
+      unpaidInvoicesCount,
+    };
+  }
+
+  return {
+    customer: {
+      id: customer._id.toString(),
+      name: customer.fullName,
+      phone: formatDisplayPhone(customer.phone),
+      email: customer.email || '',
+      lastVisit: (customer.lastVisit || customer.createdAt || new Date()).toISOString().slice(0, 10),
+      status: customer.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+    },
+    vehicles: vehicleHistories,
+    unlinkedVisits,
+    ...(adminSummary ? { adminSummary } : {}),
+  };
+}
+
 export async function createDashboardCustomer(
   input: { name: string; phoneRaw: string; email: string },
   actor: SessionPayload,
 ): Promise<CustomerDto> {
+  const nameRes = validateMeaningfulName(input.name, { labelEn: 'Full name', minLen: 2, maxLen: 100 });
+  if (!nameRes.valid) {
+    throw new WorkshopOperationError(400, 'VALIDATION_FAILED', nameRes.error || 'Customer name is required');
+  }
   const digits = normalizePhone10(input.phoneRaw);
   if (!digits) {
     throw new WorkshopOperationError(
@@ -1003,6 +1250,11 @@ export async function createDashboardCustomer(
       'Valid 10-digit Indian mobile number is required',
     );
   }
+  const emailRes = validateEmailAddress(input.email, { required: false });
+  if (!emailRes.valid) {
+    throw new WorkshopOperationError(400, 'VALIDATION_FAILED', emailRes.error || 'Invalid email address');
+  }
+  input = { name: nameRes.value, phoneRaw: digits, email: emailRes.value };
 
   const mode = await requireStorageMode();
 
@@ -1333,6 +1585,176 @@ export async function listDashboardJobCards(params: {
   return { ...paged, mechanics, partsCatalog };
 }
 
+async function resolveCustomerAndVehicle(params: {
+  registrationNumber: string;
+  carModel: string;
+  customerName: string;
+  customerPhone: string;
+  odometerIn?: number;
+  existingCustomerId?: mongoose.Types.ObjectId | null;
+  existingVehicleId?: mongoose.Types.ObjectId | null;
+}): Promise<{
+  customerId: mongoose.Types.ObjectId;
+  vehicleId: mongoose.Types.ObjectId;
+  cleanPhone: string;
+  registrationNumber: string;
+  customerName: string;
+}> {
+  const regUpper = params.registrationNumber.trim().toUpperCase();
+  const regRes = validateVehicleRegistration(regUpper, { required: true });
+  const regCompact = regRes.valid ? regRes.value : regUpper.replace(/[^A-Z0-9]/g, '');
+  if (!regCompact || !regRes.valid) {
+    throw new WorkshopOperationError(
+      400,
+      'VALIDATION_FAILED',
+      regRes.error || 'Valid vehicle registration number is required',
+    );
+  }
+
+  let vehicleDoc = params.existingVehicleId
+    ? await VehicleModel.findById(params.existingVehicleId).populate('customerId')
+    : await VehicleModel.findOne({ registrationNumber: regUpper }).populate('customerId');
+
+  if (!vehicleDoc && regCompact) {
+    const compactRegex = new RegExp(`^${regCompact.split('').map(escapeRegex).join('[\\s-]*')}$`, 'i');
+    vehicleDoc = await VehicleModel.findOne({ registrationNumber: compactRegex }).populate('customerId');
+  }
+
+  const rawInputPhone = (params.customerPhone || '').trim();
+  const inputPhone10 = normalizePhone10(rawInputPhone);
+  if (rawInputPhone && !inputPhone10) {
+    throw new WorkshopOperationError(
+      400,
+      'VALIDATION_FAILED',
+      'Enter a valid 10-digit customer mobile number (starting with 6–9)',
+    );
+  }
+
+  const vehicleOwner = vehicleDoc?.customerId as unknown as {
+    _id?: mongoose.Types.ObjectId;
+    phone?: string;
+    fullName?: string;
+  } | null;
+
+  const cleanPhone = inputPhone10 || normalizePhone10(vehicleOwner?.phone || '');
+  if (!cleanPhone && !params.existingCustomerId && !vehicleOwner?._id) {
+    throw new WorkshopOperationError(
+      400,
+      'VALIDATION_FAILED',
+      'Enter a valid 10-digit customer mobile number (starting with 6–9)',
+    );
+  }
+
+  let customer = cleanPhone ? await CustomerModel.findOne({ phone: cleanPhone }) : null;
+  if (!customer && params.existingCustomerId) {
+    customer = await CustomerModel.findById(params.existingCustomerId);
+  }
+  if (!customer && vehicleOwner?._id) {
+    customer = await CustomerModel.findById(vehicleOwner._id);
+  }
+
+  const resolvedName = (params.customerName || customer?.fullName || vehicleOwner?.fullName || '').trim();
+  if (!customer) {
+    if (!resolvedName) {
+      throw new WorkshopOperationError(400, 'VALIDATION_FAILED', 'Customer name is required');
+    }
+    customer = await CustomerModel.create({
+      fullName: resolvedName,
+      phone: cleanPhone,
+      lastVisit: new Date(),
+      status: 'ACTIVE',
+    });
+  } else {
+    customer.lastVisit = new Date();
+    await customer.save();
+  }
+
+  if (!vehicleDoc) {
+    const modelText = (params.carModel || '').trim();
+    if (!modelText) {
+      throw new WorkshopOperationError(400, 'VALIDATION_FAILED', 'Car model is required');
+    }
+    const [makePart, ...restModel] = modelText.split(/\s+/);
+    vehicleDoc = await VehicleModel.create({
+      customerId: customer._id,
+      registrationNumber: regUpper,
+      make: makePart || 'Vehicle',
+      model: restModel.join(' ') || modelText,
+      year: new Date().getFullYear(),
+      fuelType: 'PETROL',
+      odometerKm: Math.max(0, Number(params.odometerIn) || 0),
+      lastServiceDate: new Date(),
+    });
+  } else if (!vehicleDoc.customerId) {
+    vehicleDoc.customerId = customer._id;
+    await vehicleDoc.save();
+  }
+
+  return {
+    customerId: customer._id,
+    vehicleId: vehicleDoc._id,
+    cleanPhone: cleanPhone || normalizePhone10(customer.phone),
+    registrationNumber: vehicleDoc.registrationNumber || regUpper,
+    customerName: resolvedName || customer.fullName,
+  };
+}
+
+export async function repairJobCardLinks(
+  cardId: string,
+  input: {
+    customerName?: string;
+    customerPhone?: string;
+    registrationNumber?: string;
+    carModel?: string;
+  },
+  actor: SessionPayload,
+): Promise<WorkshopJobCardDto> {
+  if (!mongoose.isObjectIdOrHexString(cardId)) {
+    throw new WorkshopOperationError(400, 'INVALID_ID', 'Invalid job card ID');
+  }
+  const mode = await requireStorageMode();
+  if (mode !== 'mongodb') {
+    throw new WorkshopOperationError(503, 'MONGODB_REQUIRED', 'Linking requires MongoDB');
+  }
+  await connectToDatabase();
+  const jc = await JobCardModel.findById(cardId);
+  if (!jc) {
+    throw new WorkshopOperationError(404, 'NOT_FOUND', 'Job card not found');
+  }
+
+  const linked = await resolveCustomerAndVehicle({
+    registrationNumber: input.registrationNumber || jc.registrationNumber || '',
+    carModel: input.carModel || jc.carModel || '',
+    customerName: input.customerName || jc.customerName || '',
+    customerPhone: input.customerPhone || (jc.customerPhone && jc.customerPhone !== 'On File' ? jc.customerPhone : ''),
+    odometerIn: jc.odometerIn,
+    existingCustomerId: jc.customerId || null,
+    existingVehicleId: jc.vehicleId || null,
+  });
+
+  if (!jc.customerId) jc.customerId = linked.customerId;
+  if (!jc.vehicleId) jc.vehicleId = linked.vehicleId;
+  if (linked.cleanPhone) jc.customerPhone = linked.cleanPhone;
+  if (!jc.customerName || jc.customerName === 'Workshop Customer') jc.customerName = linked.customerName;
+  if (!jc.registrationNumber) jc.registrationNumber = linked.registrationNumber;
+  if (!jc.carModel && input.carModel) jc.carModel = input.carModel;
+  await jc.save();
+
+  await recordAuditLog({
+    actor,
+    action: 'JOB_CARD_LINKS_REPAIRED',
+    resourceType: 'JobCard',
+    resourceId: jc.jobCardNumber,
+    summary: `Linked customer & vehicle on ${jc.jobCardNumber} (${jc.registrationNumber}).`,
+  });
+
+  const populated = await JobCardModel.findById(jc._id)
+    .populate('customerId', 'fullName phone')
+    .populate('vehicleId', 'registrationNumber make model year')
+    .lean();
+  return mapJobCardDoc(populated || jc);
+}
+
 export async function createDashboardJobCard(
   input: {
     bookingId?: string;
@@ -1379,48 +1801,17 @@ export async function createDashboardJobCard(
       input = { ...input, registrationNumber: openBooking.registrationNumber, carModel: openBooking.carModel,
         customerName: openBooking.customerName, customerPhone: openBooking.customerPhone };
     }
-    const vehicleDoc = await VehicleModel.findOne({ registrationNumber: input.registrationNumber }).populate('customerId');
+    const linked = await resolveCustomerAndVehicle({
+      registrationNumber: input.registrationNumber,
+      carModel: input.carModel,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone || openBooking?.customerPhone || '',
+      odometerIn: input.odometerIn,
+      existingCustomerId: openBooking?.customerId || null,
+      existingVehicleId: openBooking?.vehicleId || null,
+    });
 
-    const cleanPhone =
-      normalizePhone10(input.customerPhone) ||
-      normalizePhone10(openBooking?.customerPhone || '') ||
-      normalizePhone10(
-        (vehicleDoc?.customerId as unknown as { phone?: string } | null)?.phone || '',
-      );
-
-    let customerId: mongoose.Types.ObjectId | undefined =
-      openBooking?.customerId ||
-      (vehicleDoc?.customerId as unknown as { _id?: mongoose.Types.ObjectId } | null)?._id;
-
-    if (!customerId && cleanPhone) {
-      let customer = await CustomerModel.findOne({ phone: cleanPhone });
-      if (!customer) {
-        customer = await CustomerModel.create({
-          fullName: input.customerName,
-          phone: cleanPhone,
-          lastVisit: new Date(),
-          status: 'ACTIVE',
-        });
-      }
-      customerId = customer._id;
-    }
-
-    let vehicleId: mongoose.Types.ObjectId | undefined = vehicleDoc?._id || openBooking?.vehicleId;
-    if (!vehicleId && customerId) {
-      const [makePart, ...restModel] = input.carModel.split(/\s+/);
-      const createdVeh = await VehicleModel.create({
-        customerId,
-        registrationNumber: input.registrationNumber,
-        make: makePart || 'Vehicle',
-        model: restModel.join(' ') || input.carModel,
-        year: new Date().getFullYear(),
-        fuelType: 'PETROL',
-        odometerKm: input.odometerIn,
-        lastServiceDate: new Date(),
-      });
-      vehicleId = createdVeh._id;
-    }
-
+    const settings = await getBusinessSettings();
     const totalCount = await JobCardModel.countDocuments();
     let seq = 90 + totalCount;
     let cardNumber = `SRM-JC-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`;
@@ -1436,12 +1827,12 @@ export async function createDashboardJobCard(
     const doc = await JobCardModel.create({
       jobCardNumber: cardNumber,
       bookingId: openBooking?._id || undefined,
-      vehicleId: vehicleId || undefined,
-      customerId: customerId || undefined,
-      registrationNumber: input.registrationNumber,
+      vehicleId: linked.vehicleId,
+      customerId: linked.customerId,
+      registrationNumber: linked.registrationNumber,
       carModel: input.carModel,
-      customerName: input.customerName,
-      customerPhone: cleanPhone || input.customerPhone || 'On File',
+      customerName: linked.customerName,
+      customerPhone: linked.cleanPhone || input.customerPhone || 'On File',
       assignedSupervisorId: mongoose.Types.ObjectId.isValid(actor.userId)
         ? actor.userId
         : undefined,
@@ -1451,23 +1842,18 @@ export async function createDashboardJobCard(
       status: 'diagnosis',
       complaintNotes: input.complaintNotes || 'Walk-in inspection requested',
       diagnosisNotes: input.diagnosisNotes || 'Pending technician inspection checklist.',
+      gstEnabled: settings.gstEnabled,
       estimateStatus: 'none',
       odometerIn: input.odometerIn,
       odometerOut: undefined,
       estimatedCompletionLabel: 'Today 17:30',
-      items: [
-        {
-          description: 'Multi-Point Workshop Inspection & Road Test',
-          quantity: 1,
-          hours: 1,
-          unitPricePaise: 99900,
-          isLabor: true,
-        },
-      ],
+      items: [],
     });
 
     if (openBooking) {
       openBooking.status = 'in_progress';
+      if (!openBooking.customerId) openBooking.customerId = linked.customerId;
+      if (!openBooking.vehicleId) openBooking.vehicleId = linked.vehicleId;
       await openBooking.save();
     }
 
@@ -1504,15 +1890,11 @@ export async function createDashboardJobCard(
     complaintNotes: input.complaintNotes || 'Walk-in inspection requested',
     diagnosisNotes: input.diagnosisNotes || 'Pending technician inspection checklist.',
     partsUsed: [],
-    laborItems: [
-      {
-        description: 'Multi-Point Workshop Inspection & Road Test',
-        hours: 1,
-        amountPaise: 99900,
-      },
-    ],
+    laborItems: [],
     supervisorName: actor.fullName,
     assignedMechanicName: input.assignedMechanicName,
+    hasCustomerLink: true,
+    hasVehicleLink: true,
     estimateStatus: 'none',
     estimatedCompletion: 'Today 17:30',
     createdAt: new Date().toISOString(),
@@ -1538,7 +1920,7 @@ export async function searchJobCardParts(query: string) {
   const mode = await requireStorageMode();
   const settings = await getBusinessSettings();
   const gstRatePercent = settings.gstEnabled ? settings.gstRatePercent : 0;
-  if (mode !== 'mongodb') return { items: [], gstRatePercent };
+  if (mode !== 'mongodb') return { items: [], gstRatePercent, configuredGstRatePercent: settings.gstRatePercent, defaultGstEnabled: settings.gstEnabled };
   const pattern = { $regex: escapeRegex(query), $options: 'i' };
   const matches = await InventoryItemModel.find(query ? {
     $or: [{ barcode: query.toUpperCase() }, { partNumber: pattern }, { name: pattern }],
@@ -1548,7 +1930,7 @@ export async function searchJobCardParts(query: string) {
   const exact = query && await InventoryItemModel.findOne({ barcode: query.toUpperCase() })
     .select('barcode partNumber name quantityInStock quantityReserved unitPricePaise shelfLocation').lean();
   const items = exact ? [exact, ...matches.filter(item => !item._id.equals(exact._id))] : matches;
-  return { gstRatePercent, items: items.map(item => ({
+  return { gstRatePercent, configuredGstRatePercent: settings.gstRatePercent, defaultGstEnabled: settings.gstEnabled, items: items.map(item => ({
     id: item._id.toString(), barcode: item.barcode, partNumber: item.partNumber, name: item.name,
     quantityInStock: item.quantityInStock,
     quantityAvailable: Math.max(0, item.quantityInStock - (item.quantityReserved || 0)),
@@ -1609,7 +1991,8 @@ export async function publishRepairEstimate(cardId: string, discountPaise: numbe
       managerMaxDiscountPercent: settings.managerMaxDiscountPercent }).allowed) {
       throw new WorkshopOperationError(403, 'DISCOUNT_LIMIT', 'Ask an Admin to publish an estimate above your discount limit');
     }
-    const gstRatePercent = settings.gstEnabled ? settings.gstRatePercent : 0;
+    const jobGstEnabled = typeof card.gstEnabled === 'boolean' ? card.gstEnabled : settings.gstEnabled;
+    const gstRatePercent = jobGstEnabled ? settings.gstRatePercent : 0;
     const taxAmountPaise = Math.round((subtotalPaise - discountPaise) * gstRatePercent / 100);
     const estimate = await EstimateModel.findOneAndUpdate({ jobCardId: card._id }, {
       $set: { items, customerId: card.customerId, vehicleId: card.vehicleId, subtotalPaise,
@@ -1652,7 +2035,8 @@ export async function decideRepairEstimate(params: {
     const estimate = await EstimateModel.findOne({ ...filter, status: 'sent' }).session(session);
     if (!estimate) throw new WorkshopOperationError(409, 'APPROVAL_UNAVAILABLE', 'This revision is no longer awaiting a decision');
     const card = await JobCardModel.findById(estimate.jobCardId).session(session);
-    if (!card || card.estimateRevision !== estimate.revision || card.estimateStatus !== 'sent' ||
+    const revisionMatches = card && (card.estimateRevision === undefined || card.estimateRevision === estimate.revision);
+    if (!card || !revisionMatches || card.estimateStatus !== 'sent' ||
         ['completed', 'delivered'].includes(card.status)) {
       throw new WorkshopOperationError(409, 'APPROVAL_UNAVAILABLE', 'This revision is no longer awaiting a decision');
     }
@@ -1660,7 +2044,18 @@ export async function decideRepairEstimate(params: {
     estimate.decisionSource = byLink ? 'link' : 'in_person';
     estimate.decisionNote = params.note;
     estimate.decidedAt = new Date();
+    card.estimateRevision = estimate.revision;
     card.estimateStatus = params.decision!;
+    if (params.decision === 'rejected' && card.reservations.length > 0) {
+      for (const part of card.reservations) {
+        const stock = await InventoryItemModel.findById(part.inventoryItemId).session(session);
+        if (stock) {
+          stock.quantityReserved = Math.max(0, (stock.quantityReserved || 0) - part.quantity);
+          await stock.save({ session });
+        }
+      }
+      card.reservations = [];
+    }
     await estimate.save({ session });
     await card.save({ session });
     return repairEstimateDto(estimate);
@@ -1673,11 +2068,11 @@ export async function decideRepairEstimate(params: {
 }
 
 export async function updateJobCardPlan(id: string, action: Record<string, unknown>, actor: SessionPayload) {
-  const kind = action.kind;
-  if (!['reserve', 'issue', 'release', 'labor', 'customerPart'].includes(String(kind))) {
+  const kind = String(action.kind || '');
+  if (!['reserve', 'issue', 'release', 'directPurchase', 'labor', 'editLabor', 'removeLabor', 'customerPart', 'toggleGst'].includes(kind)) {
     throw new WorkshopOperationError(400, 'INVALID_ACTION', 'Invalid planning action');
   }
-  const stockAction = kind === 'reserve' || kind === 'issue' || kind === 'release';
+  const stockAction = kind === 'reserve' || kind === 'issue' || kind === 'release' || kind === 'directPurchase';
   if (stockAction && !hasPermission(actor.role, PERMISSIONS.INVENTORY_CONSUME, actor.permissions)) {
     throw new WorkshopOperationError(403, 'FORBIDDEN', 'Stock issue permission required');
   }
@@ -1688,19 +2083,37 @@ export async function updateJobCardPlan(id: string, action: Record<string, unkno
 
   const quantity = Number(action.quantity);
   const description = typeof action.description === 'string' ? action.description.trim() : '';
-  const price = Number(action.unitPricePaise);
-  const hours = Number(action.hours);
+  const rawAmount = action.amountPaise !== undefined ? action.amountPaise : action.unitPricePaise;
+  const amountPaise = Number(rawAmount);
+  const hasHours = action.hours !== undefined && action.hours !== null && action.hours !== '';
+  const hours = hasHours ? Number(action.hours) : undefined;
+  const itemId = typeof action.itemId === 'string' ? action.itemId : '';
   if (kind === 'reserve' || kind === 'customerPart') {
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
       throw new WorkshopOperationError(400, 'INVALID_QUANTITY', 'Enter a whole quantity from 1 to 10,000');
     }
   }
-  if (!stockAction && (!description || description.length > 200)) {
-    throw new WorkshopOperationError(400, 'INVALID_DESCRIPTION', 'Enter a description of up to 200 characters');
+  if (kind === 'labor' || kind === 'editLabor' || kind === 'customerPart') {
+    const descRes = validateMeaningfulText(action.description, {
+      labelEn: 'Description',
+      minLen: 2,
+      maxLen: 200,
+      minLetters: 1,
+    });
+    if (!descRes.valid) {
+      throw new WorkshopOperationError(400, 'INVALID_DESCRIPTION', descRes.error || 'Enter a meaningful description');
+    }
   }
-  if (kind === 'labor' && (!Number.isFinite(hours) || hours <= 0 || hours > 999 ||
-      !Number.isSafeInteger(price) || price < 0 || price > 100000000)) {
-    throw new WorkshopOperationError(400, 'INVALID_LABOR', 'Enter valid hours and a nonnegative labor rate');
+  if (kind === 'labor' || kind === 'editLabor') {
+    if (!Number.isSafeInteger(amountPaise) || amountPaise < 0 || amountPaise > 100000000) {
+      throw new WorkshopOperationError(400, 'INVALID_LABOR', 'Enter a valid nonnegative fixed labour amount');
+    }
+    if (hours !== undefined && (!Number.isFinite(hours) || hours <= 0 || hours > 999)) {
+      throw new WorkshopOperationError(400, 'INVALID_LABOR', 'Enter valid working hours (greater than 0) or leave blank');
+    }
+  }
+  if ((kind === 'editLabor' || kind === 'removeLabor') && !mongoose.isObjectIdOrHexString(itemId)) {
+    throw new WorkshopOperationError(400, 'INVALID_ITEM', 'Select a valid labour entry');
   }
 
   const result = await mongoose.connection.transaction(async session => {
@@ -1709,7 +2122,136 @@ export async function updateJobCardPlan(id: string, action: Record<string, unkno
     if (card.invoiceId || (kind !== 'release' && ['completed', 'delivered'].includes(card.status))) {
       throw new WorkshopOperationError(409, 'CARD_CLOSED', 'This job card is closed');
     }
-    if (stockAction) {
+    if (kind === 'directPurchase') {
+      const nameRes = validateMeaningfulText(action.name, { labelEn: 'Product name', minLen: 2, maxLen: 120, minLetters: 1 });
+      const name = nameRes.value;
+      const brand = typeof action.brand === 'string' ? action.brand.trim() : '';
+      const partNumber = typeof action.partNumber === 'string' ? action.partNumber.trim().toUpperCase() : '';
+      const barcode = typeof action.barcode === 'string' && action.barcode.trim()
+        ? action.barcode.trim().toUpperCase()
+        : undefined;
+      const supplierRes = validateMeaningfulName(action.supplier, { labelEn: 'Supplier name', minLen: 2, maxLen: 120 });
+      const supplier = supplierRes.value;
+      const purchasePricePaise = Number(action.purchasePricePaise);
+      const sellingPricePaise = Number(action.sellingPricePaise);
+      const purchaseQty = Number(action.purchaseQuantity);
+      const reserveQty = action.reserveQuantity !== undefined ? Number(action.reserveQuantity) : purchaseQty;
+      const paymentStatus = action.paymentStatus === 'PAID' ? 'PAID' : 'CREDIT';
+      const paymentMethod = action.paymentMethod === 'UPI' || action.paymentMethod === 'BANK' ? action.paymentMethod : 'CASH';
+      const idempotencyKey = typeof action.idempotencyKey === 'string' ? action.idempotencyKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) : '';
+      const manualInv = typeof action.invoiceNumber === 'string' ? action.invoiceNumber.trim().toUpperCase() : '';
+      const invoiceNumber = manualInv || (`JC-${card.jobCardNumber}-${idempotencyKey || crypto.randomUUID().slice(0, 8)}`).toUpperCase();
+
+      if (!nameRes.valid || !partNumber || partNumber.length > 60 || !supplierRes.valid) {
+        throw new WorkshopOperationError(400, 'INVALID_PURCHASE', nameRes.error || supplierRes.error || 'Enter valid product name, SKU, and supplier');
+      }
+      if (!Number.isSafeInteger(purchasePricePaise) || purchasePricePaise < 0 || purchasePricePaise > 100000000 ||
+          !Number.isSafeInteger(sellingPricePaise) || sellingPricePaise < 0 || sellingPricePaise > 100000000) {
+        throw new WorkshopOperationError(400, 'INVALID_PRICE', 'Enter valid nonnegative purchase and selling prices');
+      }
+      if (!Number.isSafeInteger(purchaseQty) || purchaseQty < 1 || purchaseQty > 100000 ||
+          !Number.isSafeInteger(reserveQty) || reserveQty < 1 || reserveQty > purchaseQty) {
+        throw new WorkshopOperationError(400, 'INVALID_QUANTITY', 'Reserve quantity must be between 1 and purchase quantity');
+      }
+
+      const supplierKey = supplier.toLowerCase();
+      const existingPurchase = await SupplierPurchaseModel.findOne({ supplierKey, invoiceNumber }).session(session);
+      if (existingPurchase) {
+        if (!manualInv && idempotencyKey) {
+          return mapJobCardDoc(card);
+        }
+        throw new WorkshopOperationError(409, 'DUPLICATE_PURCHASE', 'This supplier invoice number is already recorded');
+      }
+
+      const byBarcode = barcode ? await InventoryItemModel.findOne({ barcode }).session(session) : null;
+      const bySku = await InventoryItemModel.findOne({ partNumber }).session(session);
+      if (byBarcode && bySku && !byBarcode._id.equals(bySku._id)) {
+        throw new WorkshopOperationError(409, 'DUPLICATE_BARCODE', 'This barcode is already registered to a different SKU');
+      }
+      if (byBarcode && !bySku && byBarcode.partNumber !== partNumber) {
+        throw new WorkshopOperationError(409, 'DUPLICATE_BARCODE', `Barcode already belongs to SKU ${byBarcode.partNumber}`);
+      }
+
+      let product = bySku || byBarcode;
+      if (!product) {
+        const created = await InventoryItemModel.create([{
+          partNumber,
+          ...(barcode ? { barcode } : {}),
+          name,
+          category: brand || 'Spare Parts',
+          description: brand ? `Brand: ${brand}` : undefined,
+          unitPricePaise: sellingPricePaise,
+          costPricePaise: purchasePricePaise,
+          quantityInStock: 0,
+          quantityReserved: 0,
+          reorderLevel: 5,
+          supplier,
+        }], { session });
+        product = created[0]!;
+      } else {
+        if (barcode && !product.barcode) product.barcode = barcode;
+        product.unitPricePaise = sellingPricePaise;
+        product.costPricePaise = purchasePricePaise;
+        product.supplier = supplier;
+      }
+
+      product.quantityInStock += purchaseQty;
+      product.quantityReserved = (product.quantityReserved || 0) + reserveQty;
+      await product.save({ session });
+
+      const now = new Date();
+      const totalPaise = purchaseQty * purchasePricePaise;
+      await SupplierPurchaseModel.create([{
+        createdBy: actor.userId,
+        receivedBy: actor.userId,
+        receivedAt: now,
+        supplier,
+        supplierKey,
+        invoiceNumber,
+        invoiceDate: now.toISOString().slice(0, 10),
+        totalPaise,
+        lines: [{
+          inventoryId: product._id,
+          sku: product.partNumber,
+          name: product.name,
+          quantity: purchaseQty,
+          ratePaise: purchasePricePaise,
+          gstPercent: 0,
+        }],
+        payments: paymentStatus === 'PAID' && totalPaise > 0
+          ? [{
+              reference: `PAY-${invoiceNumber}`,
+              amountPaise: totalPaise,
+              method: paymentMethod,
+              recordedAt: now,
+              actorId: actor.userId,
+            }]
+          : [],
+      }], { session });
+
+      await StockMovementModel.create([{
+        inventoryId: product._id,
+        sku: product.partNumber,
+        name: product.name,
+        kind: 'PURCHASE_RECEIPT',
+        quantityChange: purchaseQty,
+        onHandAfter: product.quantityInStock,
+        reference: `${supplier} / ${invoiceNumber} (${card.jobCardNumber})`,
+        actorId: actor.userId,
+      }], { session });
+
+      const existingRes = card.reservations.find(p => p.inventoryItemId.equals(product!._id));
+      const nextResQty = (existingRes?.quantity || 0) + reserveQty;
+      const planned = {
+        revision: crypto.randomUUID(),
+        inventoryItemId: product._id,
+        partNumber: product.partNumber,
+        description: product.name,
+        quantity: nextResQty,
+        unitPricePaise: product.unitPricePaise,
+      };
+      card.reservations = [...card.reservations.filter(p => !p.inventoryItemId.equals(product!._id)), planned];
+    } else if (stockAction) {
       const inventoryId = action.inventoryId;
       if (typeof inventoryId !== 'string' || !mongoose.isObjectIdOrHexString(inventoryId)) {
         throw new WorkshopOperationError(400, 'INVALID_PART', 'Select an inventory item');
@@ -1744,7 +2286,8 @@ export async function updateJobCardPlan(id: string, action: Record<string, unkno
           stock.quantityInStock -= reservation.quantity;
           card.items.push({
             inventoryItemId: stock._id, partNumber: reservation.partNumber, description: reservation.description,
-            quantity: reservation.quantity, unitPricePaise: reservation.unitPricePaise, isLabor: false,
+            quantity: reservation.quantity, unitPricePaise: reservation.unitPricePaise,
+            costPricePaise: stock.costPricePaise, isLabor: false,
           });
         }
       }
@@ -1756,11 +2299,30 @@ export async function updateJobCardPlan(id: string, action: Record<string, unkno
           reference: card.jobCardNumber, actorId: actor.userId,
         }], { session });
       }
+    } else if (kind === 'toggleGst') {
+      card.gstEnabled = Boolean(action.gstEnabled);
+    } else if (kind === 'editLabor') {
+      const target = card.items.find(
+        item => item.isLabor && (item as { _id?: { toString(): string } })._id?.toString() === itemId,
+      );
+      if (!target) throw new WorkshopOperationError(404, 'NOT_FOUND', 'Labour entry not found');
+      target.description = description;
+      target.quantity = 1;
+      target.hours = hours;
+      target.unitPricePaise = amountPaise;
+    } else if (kind === 'removeLabor') {
+      const beforeLen = card.items.length;
+      card.items = card.items.filter(
+        item => !(item.isLabor && (item as { _id?: { toString(): string } })._id?.toString() === itemId),
+      );
+      if (card.items.length === beforeLen) {
+        throw new WorkshopOperationError(404, 'NOT_FOUND', 'Labour entry not found');
+      }
     } else {
       const isLabor = kind === 'labor';
       card.items.push({
         description, isLabor, customerSupplied: !isLabor, quantity: isLabor ? 1 : quantity,
-        hours: isLabor ? hours : undefined, unitPricePaise: isLabor ? Math.round(hours * price) : 0,
+        hours: isLabor ? hours : undefined, unitPricePaise: isLabor ? amountPaise : 0,
       });
     }
     if (kind !== 'issue' && card.estimateRevision) {
@@ -2313,7 +2875,12 @@ function counterHash(value: object) {
 export async function createCounterSale(input: Record<string, unknown>, actor: SessionPayload) {
   if (await requireStorageMode() !== 'mongodb') throw new WorkshopOperationError(503, 'MONGODB_REQUIRED', 'Counter sales require MongoDB');
   const key = counterKey(input.requestKey);
-  const customerName = counterText(input.customerName, 100);
+  const rawCustomerName = counterText(input.customerName, 100);
+  const custNameRes = rawCustomerName
+    ? validateMeaningfulName(rawCustomerName, { labelEn: 'Customer name', minLen: 2, maxLen: 100 })
+    : { valid: true, value: '' };
+  if (!custNameRes.valid) throw new WorkshopOperationError(400, 'INVALID_CUSTOMER', custNameRes.error || 'Enter a valid customer name');
+  const customerName = custNameRes.value;
   const rawPhone = counterText(input.customerPhone, 25);
   const customerPhone = normalizePhone10(rawPhone);
   if (rawPhone && !customerPhone) throw new WorkshopOperationError(400, 'INVALID_PHONE', 'Enter a valid customer mobile number');
@@ -2428,7 +2995,8 @@ export async function createCounterSale(input: Record<string, unknown>, actor: S
       const lineTax = cumulativeTax - taxSoFar;
       taxSoFar = cumulativeTax;
       return { inventoryId: product._id, description: product.name, sku: product.partNumber, quantity,
-        unitPricePaise: product.unitPricePaise, discountPaise: lineDiscount, gstPaise: lineTax, returnedQuantity: 0, isLabor: false };
+        unitPricePaise: product.unitPricePaise, costPricePaise: product.costPricePaise,
+        discountPaise: lineDiscount, gstPaise: lineTax, returnedQuantity: 0, isLabor: false };
     });
     const now = new Date();
     const [invoice] = await InvoiceModel.create([{
@@ -2474,13 +3042,14 @@ export async function returnCounterItem(input: Record<string, unknown>, actor: S
   const invoiceId = counterText(input.id, 24);
   const itemId = counterText(input.itemId, 24);
   const quantity = counterMoney(input.quantity);
-  const reason = counterText(input.reason, 300);
+  const reasonRes = validateMeaningfulText(input.reason, { labelEn: 'Return reason', minLen: 2, maxLen: 300, minLetters: 1 });
+  const reason = reasonRes.value;
   const restocked = input.restock === true;
   const refundMethod = input.refundMethod;
   const refundRef = counterText(input.refundReference, 100).toUpperCase();
   const expectedRefundPaise = counterMoney(input.expectedRefundPaise);
-  if (!mongoose.isObjectIdOrHexString(invoiceId) || !mongoose.isObjectIdOrHexString(itemId) || !quantity || !reason) {
-    throw new WorkshopOperationError(400, 'INVALID_RETURN', 'Choose a sold item and enter quantity and reason');
+  if (!mongoose.isObjectIdOrHexString(invoiceId) || !mongoose.isObjectIdOrHexString(itemId) || !quantity || !reasonRes.valid) {
+    throw new WorkshopOperationError(400, 'INVALID_RETURN', reasonRes.error || 'Choose a sold item and enter quantity and reason');
   }
   const hash = counterHash({ invoiceId, itemId, quantity, reason, restocked, refundMethod, refundRef,
     expectedRefundPaise, confirmed: input.refundConfirmed === true });
@@ -2580,19 +3149,20 @@ export async function createDashboardInvoice(jobCardNumber: string, actor: Sessi
     }
     const settings = await BusinessSettingsModel.findOne({ key: 'default' }).session(session).lean();
     if (!settings) throw new WorkshopOperationError(409, 'SETTINGS_REQUIRED', 'Business settings are missing');
-    const rate = settings.gstEnabled ? settings.gstRatePercent : 0;
+    const jobGstEnabled = typeof card.gstEnabled === 'boolean' ? card.gstEnabled : settings.gstEnabled;
+    const rate = jobGstEnabled ? settings.gstRatePercent : 0;
     if (rate !== estimate.gstRatePercent) {
       throw new WorkshopOperationError(409, 'GST_CHANGED', 'GST changed since approval. Obtain approval for a new estimate');
     }
     const gstin = configuredGstin(settings.gstin);
-    if (issueDraftId && settings.gstEnabled && !gstin) {
+    if (issueDraftId && jobGstEnabled && !gstin) {
       throw new WorkshopOperationError(409, 'GSTIN_REQUIRED', 'Configure a valid workshop GSTIN before issuing the tax invoice');
     }
     const subtotalPaise = card.items.reduce((sum, item) => sum + item.quantity * item.unitPricePaise, 0);
     if (!card.items.length) throw new WorkshopOperationError(409, 'EMPTY_INVOICE', 'This job card has no actual work or parts');
     const totals = recalculateInvoiceTotals({ subtotalPaise, discountPaise: estimate.discountPaise || 0,
-      gstEnabled: settings.gstEnabled, gstRatePercent: rate });
-    const canIssue = !settings.gstEnabled || !!gstin;
+      gstEnabled: jobGstEnabled, gstRatePercent: rate });
+    const canIssue = !jobGstEnabled || !!gstin;
     const invoiceNumber = canIssue ? await nextInvoiceNumber(settings, session) : 'DRAFT-' + card._id.toString();
     const today = new Date();
     const data = {
@@ -2600,12 +3170,15 @@ export async function createDashboardInvoice(jobCardNumber: string, actor: Sessi
       vehicleId: card.vehicleId, customerName: card.customerName, customerPhone: card.customerPhone,
       registrationNumber: card.registrationNumber, carModel: card.carModel, issueDate: today.toISOString().slice(0, 10),
       dueDate: today, items: card.items.map(item => ({
+        inventoryId: item.inventoryItemId,
+        sku: item.partNumber,
         description: item.description, quantity: item.quantity, unitPricePaise: item.unitPricePaise,
+        costPricePaise: item.costPricePaise,
         isLabor: item.isLabor, customerSupplied: item.customerSupplied, hours: item.hours || undefined,
       })),
       subtotalPaise, discountAmountPaise: totals.discountPaise, taxAmountPaise: totals.gstPaise,
       totalAmountPaise: totals.totalAmountPaise, paidAmountPaise: 0, estimateRevision: estimate.revision,
-      gstEnabled: settings.gstEnabled, gstRatePercent: rate, gstin, workshopName: settings.workshopName,
+      gstEnabled: jobGstEnabled, gstRatePercent: rate, gstin, workshopName: settings.workshopName,
       workshopAddress: settings.address, invoiceTerms: settings.invoiceTerms,
       discountApprovalStatus: draft?.discountApprovalStatus === 'pending' ? 'approved' as const : 'none' as const,
       requestedDiscountPaise: 0,
@@ -2642,11 +3215,27 @@ export async function getInvoiceDetail(id: string) {
   }
   const invoice = await InvoiceModel.findById(id).lean();
   if (!invoice || invoice.status === 'cancelled') throw new WorkshopOperationError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-  const [outstanding] = invoice.customerId ? await InvoiceModel.aggregate<{ total: number }>([
-    { $match: { customerId: invoice.customerId, status: { $in: ['issued', 'overdue'] } } },
-    { $group: { _id: null, total: { $sum: { $max: [0, { $subtract: ['$totalAmountPaise', { $add: [{ $ifNull: ['$paidAmountPaise', 0] }, { $ifNull: ['$creditAmountPaise', 0] }] }] }] } } } },
-  ]) : [];
-  return { invoice: mapInvoiceDoc(invoice), customerUdhaarPaise: outstanding?.total || 0 };
+  const [outstanding, linkedJobCard, existingFeedback] = await Promise.all([
+    invoice.customerId
+      ? InvoiceModel.aggregate<{ total: number }>([
+          { $match: { customerId: invoice.customerId, status: { $in: ['issued', 'overdue'] } } },
+          { $group: { _id: null, total: { $sum: { $max: [0, { $subtract: ['$totalAmountPaise', { $add: [{ $ifNull: ['$paidAmountPaise', 0] }, { $ifNull: ['$creditAmountPaise', 0] }] }] }] } } } },
+        ])
+      : Promise.resolve([]),
+    invoice.jobCardId
+      ? JobCardModel.findById(invoice.jobCardId).select('_id status').lean()
+      : Promise.resolve(null),
+    invoice.jobCardId
+      ? CustomerFeedbackModel.exists({ jobCardId: invoice.jobCardId })
+      : Promise.resolve(null),
+  ]);
+  const mapped = mapInvoiceDoc(invoice);
+  if (linkedJobCard) {
+    mapped.jobCardId = linkedJobCard._id.toString();
+    mapped.jobCardStatus = linkedJobCard.status;
+    mapped.feedbackSubmitted = Boolean(existingFeedback);
+  }
+  return { invoice: mapped, customerUdhaarPaise: outstanding[0]?.total || 0 };
 }
 
 function invoiceShareSignature(payload: string) {
@@ -3018,8 +3607,56 @@ export async function createDashboardExpense(
 
 // ── OVERVIEW & REPORTS ──────────────────────────────────────
 
-export async function getDashboardOverviewData(session: SessionPayload) {
+function resolveOverviewDateRange(options?: {
+  preset?: string;
+  from?: string;
+  to?: string;
+}): { preset: string; fromDate: string; toDate: string; start: Date; end: Date } {
+  const istDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const [y, m, d] = istDate.split('-').map(Number);
+  const istMidnightUtc = Date.UTC(y!, m! - 1, d!);
+  const toYmd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+  let preset = (options?.preset || 'today').toLowerCase();
+  let fromDate = istDate;
+  let toDate = istDate;
+
+  if (preset === 'yesterday') {
+    const yest = toYmd(istMidnightUtc - 86400000);
+    fromDate = yest;
+    toDate = yest;
+  } else if (preset === 'week') {
+    const dayOfWeek = new Date(istMidnightUtc).getUTCDay(); // 0=Sun..6=Sat
+    const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    fromDate = toYmd(istMidnightUtc - diffToMon * 86400000);
+    toDate = istDate;
+  } else if (preset === 'month') {
+    fromDate = `${istDate.slice(0, 7)}-01`;
+    toDate = istDate;
+  } else if (preset === 'custom') {
+    const f = options?.from && /^\d{4}-\d{2}-\d{2}$/.test(options.from) ? options.from : istDate;
+    const t = options?.to && /^\d{4}-\d{2}-\d{2}$/.test(options.to) ? options.to : f;
+    fromDate = f <= t ? f : t;
+    toDate = f <= t ? t : f;
+  } else {
+    preset = 'today';
+  }
+
+  return {
+    preset,
+    fromDate,
+    toDate,
+    start: new Date(`${fromDate}T00:00:00.000+05:30`),
+    end: new Date(`${toDate}T23:59:59.999+05:30`),
+  };
+}
+
+export async function getDashboardOverviewData(
+  session: SessionPayload,
+  dateOptions?: { preset?: string; from?: string; to?: string },
+) {
   const mode = await requireStorageMode();
+  const range = resolveOverviewDateRange(dateOptions);
 
   let bookings: WorkshopBookingDto[];
   let jobCards: WorkshopJobCardDto[];
@@ -3111,6 +3748,139 @@ export async function getDashboardOverviewData(session: SessionPayload) {
     );
     const pendingPaymentsCount = invoices.filter((inv) => inv.status !== 'PAID').length;
 
+    let periodStats = {
+      preset: range.preset,
+      fromDate: range.fromDate,
+      toDate: range.toDate,
+      salesPaise: 0,
+      salesCount: 0,
+      collectionsPaise: 0,
+      collectionsCount: 0,
+      purchasesPaise: 0,
+      purchasesCount: 0,
+      expensesPaise: 0,
+      expensesCount: 0,
+      customerOutstandingPaise: 0,
+      unpaidInvoicesCount: 0,
+      supplierDuesPaise: 0,
+      supplierDues: [] as Array<{ supplier: string; outstandingPaise: number }>,
+    };
+
+    if (mode === 'mongodb') {
+      const [salesAgg, collectionsAgg, purchasesAgg, expensesAgg, outstandingAgg, supplierDuesAgg] =
+        await Promise.all([
+          InvoiceModel.aggregate<{ total: number; count: number }>([
+            {
+              $match: {
+                status: { $nin: ['cancelled', 'draft'] },
+                createdAt: { $gte: range.start, $lte: range.end },
+              },
+            },
+            {
+              $group: {
+                _id: null,
+                total: {
+                  $sum: {
+                    $max: [0, { $subtract: ['$totalAmountPaise', { $ifNull: ['$creditAmountPaise', 0] }] }],
+                  },
+                },
+                count: { $sum: 1 },
+              },
+            },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+          PaymentModel.aggregate<{ total: number; count: number }>([
+            {
+              $match: {
+                status: { $in: ['paid', 'partial'] },
+                paidAt: { $gte: range.start, $lte: range.end },
+              },
+            },
+            { $group: { _id: null, total: { $sum: '$amountPaise' }, count: { $sum: 1 } } },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+          SupplierPurchaseModel.aggregate<{ total: number; count: number }>([
+            {
+              $match: {
+                receivedAt: { $type: 'date', $gte: range.start, $lte: range.end },
+              },
+            },
+            { $group: { _id: null, total: { $sum: '$totalPaise' }, count: { $sum: 1 } } },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+          ExpenseModel.aggregate<{ total: number; count: number }>([
+            {
+              $match: {
+                date: { $gte: range.start, $lte: range.end },
+                category: { $ne: 'supplier_payment' },
+              },
+            },
+            { $group: { _id: null, total: { $sum: '$amountPaise' }, count: { $sum: 1 } } },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+          InvoiceModel.aggregate<{ total: number; count: number }>([
+            { $match: { status: { $in: ['issued', 'overdue'] } } },
+            {
+              $project: {
+                due: {
+                  $max: [
+                    0,
+                    {
+                      $subtract: [
+                        '$totalAmountPaise',
+                        { $add: [{ $ifNull: ['$paidAmountPaise', 0] }, { $ifNull: ['$creditAmountPaise', 0] }] },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            { $match: { due: { $gt: 0 } } },
+            { $group: { _id: null, total: { $sum: '$due' }, count: { $sum: 1 } } },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+          SupplierPurchaseModel.aggregate<{ supplier: string; outstandingPaise: number }>([
+            { $match: { receivedAt: { $type: 'date' } } },
+            {
+              $project: {
+                supplierKey: 1,
+                supplier: 1,
+                balance: {
+                  $subtract: [
+                    '$totalPaise',
+                    { $add: [{ $sum: '$payments.amountPaise' }, { $sum: '$returns.creditPaise' }] },
+                  ],
+                },
+              },
+            },
+            {
+              $group: {
+                _id: '$supplierKey',
+                supplier: { $first: '$supplier' },
+                outstandingPaise: { $sum: '$balance' },
+              },
+            },
+            { $match: { outstandingPaise: { $gt: 0 } } },
+            { $sort: { outstandingPaise: -1 } },
+            { $limit: 8 },
+            { $project: { _id: 0, supplier: 1, outstandingPaise: 1 } },
+          ]).option({ maxTimeMS: DB_QUERY_TIMEOUT_MS }),
+        ]);
+
+      periodStats = {
+        preset: range.preset,
+        fromDate: range.fromDate,
+        toDate: range.toDate,
+        salesPaise: salesAgg[0]?.total || 0,
+        salesCount: salesAgg[0]?.count || 0,
+        collectionsPaise: collectionsAgg[0]?.total || 0,
+        collectionsCount: collectionsAgg[0]?.count || 0,
+        purchasesPaise: purchasesAgg[0]?.total || 0,
+        purchasesCount: purchasesAgg[0]?.count || 0,
+        expensesPaise: expensesAgg[0]?.total || 0,
+        expensesCount: expensesAgg[0]?.count || 0,
+        customerOutstandingPaise: outstandingAgg[0]?.total || 0,
+        unpaidInvoicesCount: outstandingAgg[0]?.count || 0,
+        supplierDuesPaise: supplierDuesAgg.reduce((s, r) => s + r.outstandingPaise, 0),
+        supplierDues: supplierDuesAgg,
+      };
+    }
+
     return {
       roleScope: 'ADMIN' as const,
       user: {
@@ -3126,6 +3896,7 @@ export async function getDashboardOverviewData(session: SessionPayload) {
         pendingPaymentsCount,
         pendingDiscountApprovalsCount: pendingDiscountApprovals.length,
       },
+      periodStats,
       pendingDiscountApprovals,
       recentBookings: bookings.slice(0, 5),
       activeJobCards: activeJobCards.slice(0, 6),
@@ -3160,11 +3931,150 @@ export async function getDashboardOverviewData(session: SessionPayload) {
   };
 }
 
-export async function getDashboardReportsData(role: UserRole): Promise<{
+export function computeInvoiceProfitability(inv: {
+  _id?: { toString(): string };
+  id?: string;
+  invoiceNumber: string;
+  jobCardNumber?: string | null;
+  saleSource?: string | null;
+  issueDate?: string | null;
+  customerName?: string | null;
+  registrationNumber?: string | null;
+  status: string;
+  discountAmountPaise?: number | null;
+  createdAt?: Date | string | null;
+  items?: Array<{
+    description: string;
+    quantity: number;
+    returnedQuantity?: number | null;
+    unitPricePaise: number;
+    costPricePaise?: number | null;
+    discountPaise?: number | null;
+    isLabor?: boolean;
+    customerSupplied?: boolean;
+  }>;
+}): InvoiceProfitRowDto | null {
+  const statusUpper = String(inv.status || '').toUpperCase();
+  if (statusUpper === 'CANCELLED' || statusUpper === 'DRAFT') return null;
+
+  let partsCostPaise = 0;
+  let partsSellingPaise = 0;
+  let labourRevenuePaise = 0;
+  let lineDiscountSum = 0;
+  let hasLineDiscounts = false;
+  let hasIncompleteCost = false;
+  let missingCostItemsCount = 0;
+  let hasReturns = false;
+  const itemRows: InvoiceProfitLineDto[] = [];
+
+  for (const item of inv.items || []) {
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    const returnedQuantity = Math.min(qty, Math.max(0, Number(item.returnedQuantity) || 0));
+    if (returnedQuantity > 0) hasReturns = true;
+    const netQuantity = Math.max(0, qty - returnedQuantity);
+    const unitPricePaise = Math.max(0, Number(item.unitPricePaise) || 0);
+    const sellingTotalPaise = netQuantity * unitPricePaise;
+    const isLabor = Boolean(item.isLabor);
+    const customerSupplied = Boolean(item.customerSupplied);
+
+    if (typeof item.discountPaise === 'number' && item.discountPaise > 0) {
+      hasLineDiscounts = true;
+      lineDiscountSum += qty > 0 ? Math.round((item.discountPaise * netQuantity) / qty) : 0;
+    }
+
+    let costPricePaise: number | null = null;
+    let costTotalPaise: number | null = 0;
+    let hasMissingCost = false;
+
+    if (isLabor) {
+      labourRevenuePaise += sellingTotalPaise;
+      costTotalPaise = 0;
+    } else if (customerSupplied) {
+      costTotalPaise = 0;
+    } else {
+      partsSellingPaise += sellingTotalPaise;
+      if (typeof item.costPricePaise === 'number' && Number.isFinite(item.costPricePaise) && item.costPricePaise >= 0) {
+        costPricePaise = item.costPricePaise;
+        costTotalPaise = netQuantity * item.costPricePaise;
+        partsCostPaise += costTotalPaise;
+      } else if (netQuantity > 0) {
+        hasMissingCost = true;
+        hasIncompleteCost = true;
+        missingCostItemsCount += 1;
+        costTotalPaise = null;
+      } else {
+        costTotalPaise = 0;
+      }
+    }
+
+    itemRows.push({
+      description: item.description,
+      isLabor,
+      customerSupplied,
+      netQuantity,
+      returnedQuantity,
+      unitPricePaise,
+      costPricePaise,
+      sellingTotalPaise,
+      costTotalPaise,
+      hasMissingCost,
+    });
+  }
+
+  const discountPaise =
+    hasReturns && hasLineDiscounts ? lineDiscountSum : Math.max(0, Number(inv.discountAmountPaise) || 0);
+  const netRevenueExclGstPaise = Math.max(0, partsSellingPaise + labourRevenuePaise - discountPaise);
+  const grossProfitPaise = hasIncompleteCost ? null : netRevenueExclGstPaise - partsCostPaise;
+  const issueDate =
+    inv.issueDate ||
+    (inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
+
+  return {
+    invoiceId: inv._id ? inv._id.toString() : inv.id || '',
+    invoiceNumber: inv.invoiceNumber,
+    jobCardNumber: inv.jobCardNumber || 'Counter Sale',
+    saleSource: inv.saleSource === 'counter' ? 'counter' : 'job_card',
+    issueDate,
+    customerName: inv.customerName || 'Customer',
+    registrationNumber: inv.registrationNumber || 'Counter',
+    status: statusUpper,
+    partsCostPaise,
+    partsSellingPaise,
+    labourRevenuePaise,
+    discountPaise,
+    netRevenueExclGstPaise,
+    grossProfitPaise,
+    hasIncompleteCost,
+    missingCostItemsCount,
+    hasReturns,
+    items: itemRows,
+  };
+}
+
+export async function getDashboardReportsData(
+  role: UserRole,
+  dateOptions?: { preset?: string; from?: string; to?: string },
+): Promise<{
   dailyOps: ManagerDailyOpsReportDto;
   financial?: AdminFinancialReportDto;
+  profitability?: AdminProfitabilityReportDto;
 }> {
   const mode = await requireStorageMode();
+  const presetRaw = (dateOptions?.preset || 'month').toLowerCase();
+  const normalizedPreset =
+    presetRaw === 'daily'
+      ? 'today'
+      : presetRaw === 'weekly'
+        ? 'week'
+        : presetRaw === 'monthly'
+          ? 'month'
+          : presetRaw;
+  const range = resolveOverviewDateRange({
+    preset: normalizedPreset === 'all' ? 'month' : normalizedPreset,
+    from: dateOptions?.from,
+    to: dateOptions?.to,
+  });
+  const filterAll = presetRaw === 'all';
 
   let bookings: WorkshopBookingDto[];
   let jobCards: WorkshopJobCardDto[];
@@ -3172,6 +4082,7 @@ export async function getDashboardReportsData(role: UserRole): Promise<{
   let payments: WorkshopPaymentDto[];
   let invoices: WorkshopInvoiceDto[] = [];
   let expenses: WorkshopExpenseDto[] = [];
+  let rawAdminInvoices: Parameters<typeof computeInvoiceProfitability>[0][] = [];
 
   if (mode === 'mongodb') {
     await connectToDatabase();
@@ -3187,11 +4098,19 @@ export async function getDashboardReportsData(role: UserRole): Promise<{
     payments = pmtDocs.map(mapPaymentDoc);
 
     if (role === 'OWNER') {
-      const [invcDocs, expDocs] = await Promise.all([
+      const invMatch = filterAll
+        ? { status: { $nin: ['cancelled', 'draft'] as InvoiceStatus[] } }
+        : {
+            status: { $nin: ['cancelled', 'draft'] as InvoiceStatus[] },
+            createdAt: { $gte: range.start, $lte: range.end },
+          };
+      const [invcDocs, filteredInvcDocs, expDocs] = await Promise.all([
         InvoiceModel.find().lean(),
+        InvoiceModel.find(invMatch).sort({ createdAt: -1 }).lean(),
         ExpenseModel.find().lean(),
       ]);
       invoices = invcDocs.map(mapInvoiceDoc);
+      rawAdminInvoices = filteredInvcDocs;
       expenses = expDocs.map(mapExpenseDoc);
     }
   } else {
@@ -3239,5 +4158,62 @@ export async function getDashboardReportsData(role: UserRole): Promise<{
     inventory,
   });
 
-  return { dailyOps, financial };
+  const invoiceProfits = rawAdminInvoices
+    .map(computeInvoiceProfitability)
+    .filter((r): r is InvoiceProfitRowDto => r !== null);
+
+  const byDate = new Map<string, DateProfitSummaryDto>();
+  const totals = {
+    invoicesCount: 0,
+    partsCostPaise: 0,
+    partsSellingPaise: 0,
+    labourRevenuePaise: 0,
+    discountPaise: 0,
+    netRevenueExclGstPaise: 0,
+    confirmedGrossProfitPaise: 0,
+    incompleteCount: 0,
+  };
+
+  for (const row of invoiceProfits) {
+    totals.invoicesCount += 1;
+    totals.partsCostPaise += row.partsCostPaise;
+    totals.partsSellingPaise += row.partsSellingPaise;
+    totals.labourRevenuePaise += row.labourRevenuePaise;
+    totals.discountPaise += row.discountPaise;
+    totals.netRevenueExclGstPaise += row.netRevenueExclGstPaise;
+    if (row.hasIncompleteCost) totals.incompleteCount += 1;
+    else totals.confirmedGrossProfitPaise += row.grossProfitPaise || 0;
+
+    const existing = byDate.get(row.issueDate) || {
+      date: row.issueDate,
+      invoicesCount: 0,
+      partsCostPaise: 0,
+      partsSellingPaise: 0,
+      labourRevenuePaise: 0,
+      discountPaise: 0,
+      netRevenueExclGstPaise: 0,
+      confirmedGrossProfitPaise: 0,
+      incompleteCount: 0,
+    };
+    existing.invoicesCount += 1;
+    existing.partsCostPaise += row.partsCostPaise;
+    existing.partsSellingPaise += row.partsSellingPaise;
+    existing.labourRevenuePaise += row.labourRevenuePaise;
+    existing.discountPaise += row.discountPaise;
+    existing.netRevenueExclGstPaise += row.netRevenueExclGstPaise;
+    if (row.hasIncompleteCost) existing.incompleteCount += 1;
+    else existing.confirmedGrossProfitPaise += row.grossProfitPaise || 0;
+    byDate.set(row.issueDate, existing);
+  }
+
+  const profitability: AdminProfitabilityReportDto = {
+    preset: filterAll ? 'all' : range.preset,
+    fromDate: filterAll ? '' : range.fromDate,
+    toDate: filterAll ? '' : range.toDate,
+    totals,
+    dateSummary: Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date)),
+    invoiceProfits,
+  };
+
+  return { dailyOps, financial, profitability };
 }

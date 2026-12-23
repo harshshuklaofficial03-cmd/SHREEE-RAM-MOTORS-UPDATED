@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/session';
+import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import { closeDailyCashbook, getFinanceOverview } from '@/lib/services/finance';
 
 function csvCell(v: string | number) {
-  const s = String(v ?? '');
-  return `"${s.replace(/"/g, '""')}"`;
+  const raw = String(v ?? '');
+  const safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function toCsvResponse(rows: Array<Array<string | number>>, filename: string) {
@@ -20,7 +22,7 @@ function toCsvResponse(rows: Array<Array<string | number>>, filename: string) {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAuth(['OWNER']);
+  const auth = await requireAuth(['OWNER'], PERMISSIONS.FINANCE_PROFITABILITY_READ);
   if ('errorResponse' in auth) return auth.errorResponse;
 
   try {
@@ -126,7 +128,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireAuth(['OWNER']);
+  const auth = await requireAuth(['OWNER'], PERMISSIONS.FINANCE_PROFITABILITY_READ);
   if ('errorResponse' in auth) return auth.errorResponse;
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || !body.date) {

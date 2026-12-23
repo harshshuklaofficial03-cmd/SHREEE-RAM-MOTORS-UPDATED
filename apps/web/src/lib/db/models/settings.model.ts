@@ -24,6 +24,7 @@ export interface IBusinessSettings {
   invoicePrefix: string;
   billingSerial?: number;
   invoiceTerms: string;
+  googleReviewUrl?: string;
   managerMaxDiscountPercent: number;
   managerMaxDiscountPaise: number;
   servicePricing: IServicePriceConfig[];
@@ -68,6 +69,7 @@ const BusinessSettingsSchema = new Schema<IBusinessSettings>(
       type: String,
       default: 'All work carried out per approved digital job card estimate.',
     },
+    googleReviewUrl: { type: String, default: '', trim: true },
     managerMaxDiscountPercent: { type: Number, default: 10, min: 0, max: 100 },
     managerMaxDiscountPaise: { type: Number, default: 100000, min: 0 },
     servicePricing: { type: [ServicePriceConfigSchema], default: [] },

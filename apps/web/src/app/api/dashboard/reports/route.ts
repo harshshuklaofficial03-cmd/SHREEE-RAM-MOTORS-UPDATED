@@ -17,6 +17,7 @@ export async function GET(request: NextRequest) {
   if (
     session.role !== 'OWNER' &&
     (requestedScope === 'financial' ||
+      requestedScope === 'profitability' ||
       requestedScope === 'full' ||
       exportFormat === 'financial_csv')
   ) {
@@ -35,7 +36,14 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const { dailyOps, financial } = await getDashboardReportsData(session.role);
+    const preset = url.searchParams.get('preset') || undefined;
+    const from = url.searchParams.get('from') || undefined;
+    const to = url.searchParams.get('to') || undefined;
+    const { dailyOps, financial, profitability } = await getDashboardReportsData(session.role, {
+      preset,
+      from,
+      to,
+    });
 
     if (session.role !== 'OWNER' || !financial) {
       return NextResponse.json({
@@ -78,6 +86,7 @@ export async function GET(request: NextRequest) {
         roleScope: 'ADMIN',
         dailyOps,
         financial,
+        profitability,
       },
       error: null,
     });

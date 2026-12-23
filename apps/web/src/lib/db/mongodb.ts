@@ -11,8 +11,17 @@ function ensureDnsWorkaround(): void {
     if (typeof dns.setDefaultResultOrder === 'function') {
       dns.setDefaultResultOrder('ipv4first');
     }
-    if (typeof dns.setServers === 'function') {
-      dns.setServers(['1.1.1.1', '8.8.8.8']);
+    const currentServers = typeof dns.getServers === 'function' ? dns.getServers() : [];
+    const needsFallback =
+      currentServers.length === 0 ||
+      currentServers.every((s) => s === '127.0.0.1' || s === '::1');
+    if (needsFallback) {
+      if (typeof dns.setServers === 'function') {
+        dns.setServers(['1.1.1.1', '8.8.8.8']);
+      }
+      if (dns.promises && typeof dns.promises.setServers === 'function') {
+        dns.promises.setServers(['1.1.1.1', '8.8.8.8']);
+      }
     }
   } catch {
     // Ignore on runtimes without mutable DNS resolver (e.g. Cloudflare workerd)
@@ -133,6 +142,7 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
   if (Object.keys(dbModels).length === 0) {
     throw new Error('Database models failed to register.');
   }
+  ensureDnsWorkaround();
 
   const uri = normalizeMongoUri(process.env.MONGODB_URI);
 
@@ -184,6 +194,14 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
           : 'connection';
     logEvent('error', 'db.connect', 'MongoDB connection failed', {
       category,
+      errorName: err instanceof Error ? err.name : 'UnknownError',
+      errorCode: (err as { code?: string })?.code || '',
+      syscall: (err as { syscall?: string })?.syscall || '',
+      dnsServers: typeof dns.getServers === 'function' ? dns.getServers() : [],
+      promisesDnsServers:
+        dns.promises && typeof dns.promises.getServers === 'function'
+          ? dns.promises.getServers()
+          : [],
       elapsedMs: Date.now() - startedAt,
     });
     throw new DatabaseUnavailableError(

@@ -10,6 +10,17 @@ import { TIME_SLOTS } from '@srm/config';
 import { getWhatsAppEnquiryUrl, WORKSHOP_CONFIG } from '@/lib/config';
 import { WORKSHOP_SERVICE_CATALOG } from '@/lib/i18n/public-translations';
 import { useLanguage } from '@/components/public/language-context';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  getTodayIstDate,
+  validateBookingDate,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateOptionalNotes,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea, Select, Label } from '@/components/ui/input';
 
@@ -75,65 +86,135 @@ function BookServiceContent() {
   const modelRef = React.useRef<HTMLInputElement>(null);
   const dateRef = React.useRef<HTMLInputElement>(null);
 
-  const minDate = React.useMemo(() => {
-    return new Date().toISOString().slice(0, 10);
-  }, []);
+  const minDate = React.useMemo(() => getTodayIstDate(), []);
 
   const quickDates = React.useMemo(() => {
     const mk = (offset: number, en: string, hi: string) => {
-      const d = new Date();
-      d.setDate(d.getDate() + offset);
+      const d = new Date(`${minDate}T12:00:00+05:30`);
+      d.setUTCDate(d.getUTCDate() + offset);
       return {
         iso: d.toISOString().slice(0, 10),
         label: lang === 'hi' ? hi : en,
-        isFriday: d.getDay() === 5,
+        isFriday: d.getUTCDay() === 5,
       };
     };
     return [mk(0, 'Today', 'आज'), mk(1, 'Tomorrow', 'कल'), mk(2, 'Day After', 'परसों')];
-  }, [lang]);
+  }, [lang, minDate]);
 
   const isFridaySelected = React.useMemo(() => {
     if (!formData.preferredDate) return false;
-    const d = new Date(`${formData.preferredDate}T00:00:00`);
-    return d.getDay() === 5;
+    const d = new Date(`${formData.preferredDate}T12:00:00+05:30`);
+    return d.getUTCDay() === 5;
   }, [formData.preferredDate]);
+
+  const validateSingleField = (field: keyof typeof formData, value: string): string | undefined => {
+    switch (field) {
+      case 'customerName':
+        return validateMeaningfulName(value, { labelEn: 'Full name', labelHi: 'पूरा नाम', lang }).error;
+      case 'customerPhone':
+        return validateIndianMobile(value, { required: true, lang }).error;
+      case 'registrationNumber':
+        return validateVehicleRegistration(value, { required: true, lang }).error;
+      case 'carModel':
+        return validateMeaningfulText(value, {
+          labelEn: 'Car brand & model',
+          labelHi: 'गाड़ी का नाम व मॉडल',
+          minLen: 2,
+          maxLen: 80,
+          minLetters: 1,
+          lang,
+        }).error;
+      case 'preferredDate':
+        return validateBookingDate(value, { allowPast: false, rejectFriday: true, lang }).error;
+      case 'pickupAddress':
+        return formData.arrivalMode === 'HOME_PICKUP'
+          ? validateMeaningfulText(value, {
+              labelEn: 'Pickup address',
+              labelHi: 'पिकअप पता',
+              minLen: 5,
+              maxLen: 500,
+              minLetters: 2,
+              lang,
+            }).error
+          : undefined;
+      case 'notes':
+        return validateOptionalNotes(value, { labelEn: 'Notes', labelHi: 'विवरण', maxLen: 500, lang }).error;
+      default:
+        return undefined;
+    }
+  };
+
+  const handleFieldBlur = (field: keyof typeof formData) => {
+    const val = formData[field];
+    if (!val && field !== 'pickupAddress') return;
+    const err = validateSingleField(field, val);
+    setErrors((prev) => ({ ...prev, [field]: err || '' }));
+  };
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
-
-    if (!formData.customerName.trim()) {
-      newErrors.customerName = copy.booking.errName;
+    collectFieldError(
+      newErrors,
+      'customerName',
+      validateMeaningfulName(formData.customerName, { labelEn: 'Full name', labelHi: 'पूरा नाम', lang }),
+    );
+    collectFieldError(
+      newErrors,
+      'customerPhone',
+      validateIndianMobile(formData.customerPhone, { required: true, lang }),
+    );
+    collectFieldError(
+      newErrors,
+      'registrationNumber',
+      validateVehicleRegistration(formData.registrationNumber, { required: true, lang }),
+    );
+    collectFieldError(
+      newErrors,
+      'carModel',
+      validateMeaningfulText(formData.carModel, {
+        labelEn: 'Car brand & model',
+        labelHi: 'गाड़ी का नाम व मॉडल',
+        minLen: 2,
+        maxLen: 80,
+        minLetters: 1,
+        lang,
+      }),
+    );
+    collectFieldError(
+      newErrors,
+      'preferredDate',
+      validateBookingDate(formData.preferredDate, { allowPast: false, rejectFriday: true, lang }),
+    );
+    if (formData.arrivalMode === 'HOME_PICKUP') {
+      collectFieldError(
+        newErrors,
+        'pickupAddress',
+        validateMeaningfulText(formData.pickupAddress, {
+          labelEn: 'Pickup address',
+          labelHi: 'पिकअप पता',
+          minLen: 5,
+          maxLen: 500,
+          minLetters: 2,
+          lang,
+        }),
+      );
     }
+    collectFieldError(
+      newErrors,
+      'notes',
+      validateOptionalNotes(formData.notes, { labelEn: 'Notes', labelHi: 'विवरण', maxLen: 500, lang }),
+    );
 
-    const digits = formData.customerPhone.replace(/\D/g, '');
-    const clean10 = digits.length >= 10 ? digits.slice(-10) : digits;
-    if (!/^[6-9]\d{9}$/.test(clean10)) {
-      newErrors.customerPhone = copy.booking.errPhone;
-    }
-
-    if (!formData.registrationNumber.trim()) {
-      newErrors.registrationNumber = copy.booking.errReg;
-    }
-
-    if (!formData.carModel.trim()) {
-      newErrors.carModel = copy.booking.errModel;
-    }
-
-    if (!formData.preferredDate) {
-      newErrors.preferredDate = copy.booking.errDate;
-    }
-
-    if (formData.arrivalMode === 'HOME_PICKUP' && !formData.pickupAddress.trim()) {
-      newErrors.pickupAddress = lang === 'hi' ? 'पिकअप का पूरा पता दर्ज करें।' : 'Enter the pickup address.';
-    }
     setErrors(newErrors);
-
-    // Move keyboard/screen-reader focus to first invalid input (modern forms guidance)
-    if (newErrors.customerName) nameRef.current?.focus();
-    else if (newErrors.customerPhone) phoneRef.current?.focus();
-    else if (newErrors.registrationNumber) regRef.current?.focus();
-    else if (newErrors.carModel) modelRef.current?.focus();
-    else if (newErrors.preferredDate) dateRef.current?.focus();
+    focusFirstInvalidElement(newErrors, {
+      customerName: nameRef,
+      customerPhone: phoneRef,
+      registrationNumber: regRef,
+      carModel: modelRef,
+      preferredDate: dateRef,
+      pickupAddress: 'pickup-address',
+      notes: 'notes',
+    });
 
     return Object.keys(newErrors).length === 0;
   };
@@ -175,6 +256,9 @@ function BookServiceContent() {
 
       const json = await res.json();
       if (!res.ok || !json.success || !json.data?.bookingCode) {
+        if (json?.error?.fields && typeof json.error.fields === 'object') {
+          setErrors(json.error.fields);
+        }
         setSubmitError(json?.error?.message || copy.booking.errServerFallback);
         setIsSubmitting(false);
         submitLockRef.current = false;
@@ -358,6 +442,7 @@ function BookServiceContent() {
                           required
                           placeholder={copy.booking.namePlaceholder}
                           value={formData.customerName}
+                          onBlur={() => handleFieldBlur('customerName')}
                           onChange={(e) => {
                             setFormData({ ...formData, customerName: e.target.value });
                             if (errors.customerName) setErrors({ ...errors, customerName: '' });
@@ -379,6 +464,7 @@ function BookServiceContent() {
                           required
                           placeholder={copy.booking.phonePlaceholder}
                           value={formData.customerPhone}
+                          onBlur={() => handleFieldBlur('customerPhone')}
                           onChange={(e) => {
                             setFormData({ ...formData, customerPhone: e.target.value });
                             if (errors.customerPhone) setErrors({ ...errors, customerPhone: '' });
@@ -409,6 +495,7 @@ function BookServiceContent() {
                           required
                           placeholder={copy.booking.regPlaceholder}
                           value={formData.registrationNumber}
+                          onBlur={() => handleFieldBlur('registrationNumber')}
                           onChange={(e) => {
                             setFormData({
                               ...formData,
@@ -432,6 +519,7 @@ function BookServiceContent() {
                           required
                           placeholder={copy.booking.modelPlaceholder}
                           value={formData.carModel}
+                          onBlur={() => handleFieldBlur('carModel')}
                           onChange={(e) => {
                             setFormData({ ...formData, carModel: e.target.value });
                             if (errors.carModel) setErrors({ ...errors, carModel: '' });
@@ -525,6 +613,7 @@ function BookServiceContent() {
                           min={minDate}
                           required
                           value={formData.preferredDate}
+                          onBlur={() => handleFieldBlur('preferredDate')}
                           onChange={(e) => {
                             setFormData({ ...formData, preferredDate: e.target.value });
                             if (errors.preferredDate) setErrors({ ...errors, preferredDate: '' });
@@ -559,9 +648,17 @@ function BookServiceContent() {
                       </div>
                     </div>
 
-                    <ArrivalFields mode={formData.arrivalMode} address={formData.pickupAddress} hindi={lang === 'hi'}
-                      onChange={(arrivalMode, pickupAddress) => setFormData({ ...formData, arrivalMode, pickupAddress })} />
-                    {errors.pickupAddress && <p role="alert" className="text-sm text-red-700">{errors.pickupAddress}</p>}
+                    <ArrivalFields
+                      mode={formData.arrivalMode}
+                      address={formData.pickupAddress}
+                      hindi={lang === 'hi'}
+                      error={errors.pickupAddress}
+                      onBlurAddress={() => handleFieldBlur('pickupAddress')}
+                      onChange={(arrivalMode, pickupAddress) => {
+                        setFormData({ ...formData, arrivalMode, pickupAddress });
+                        if (errors.pickupAddress) setErrors({ ...errors, pickupAddress: '' });
+                      }}
+                    />
                     <div>
                       <Label htmlFor="notes">{copy.booking.notesLabel}</Label>
                       <Textarea
@@ -569,8 +666,14 @@ function BookServiceContent() {
                         name="notes"
                         placeholder={copy.booking.notesPlaceholder}
                         rows={2}
+                        maxLength={500}
                         value={formData.notes}
-                        onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                        error={errors.notes}
+                        onBlur={() => handleFieldBlur('notes')}
+                        onChange={(e) => {
+                          setFormData({ ...formData, notes: e.target.value });
+                          if (errors.notes) setErrors({ ...errors, notes: '' });
+                        }}
                       />
                     </div>
                   </fieldset>

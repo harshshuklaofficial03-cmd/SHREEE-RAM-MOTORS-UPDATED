@@ -18,6 +18,15 @@ import {
 } from '@/components/ui/table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatDate } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIndianMobile,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 import type { MockVehicle } from '@/lib/mock-data';
 
 export function VehiclesClient() {
@@ -27,6 +36,8 @@ export function VehiclesClient() {
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [modalError, setModalError] = useState('');
 
   const [form, setForm] = useState({
     registrationNumber: '',
@@ -59,6 +70,40 @@ export function VehiclesClient() {
 
   const handleAddVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError('');
+    const nextErrors: Record<string, string> = {};
+    const regRes = validateVehicleRegistration(form.registrationNumber, { required: true });
+    const makeRes = validateMeaningfulName(form.make, { labelEn: 'Make', minLen: 2, maxLen: 50 });
+    const modelRes = validateMeaningfulText(form.model, { labelEn: 'Model', minLen: 1, maxLen: 60, minLetters: 1 });
+    const odoRes = validateIntegerInput(form.odometerKm === '' ? 0 : form.odometerKm, {
+      labelEn: 'Odometer (km)',
+      min: 0,
+      max: 2000000,
+      required: false,
+    });
+    const ownerRes = validateMeaningfulName(form.ownerName, { labelEn: 'Owner name' });
+    const phoneRes = validateIndianMobile(form.ownerPhone, { required: true, labelEn: 'owner mobile number' });
+
+    collectFieldError(nextErrors, 'registrationNumber', regRes);
+    collectFieldError(nextErrors, 'make', makeRes);
+    collectFieldError(nextErrors, 'model', modelRes);
+    collectFieldError(nextErrors, 'odometerKm', odoRes);
+    collectFieldError(nextErrors, 'ownerName', ownerRes);
+    collectFieldError(nextErrors, 'ownerPhone', phoneRes);
+    setFormErrors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        registrationNumber: 'veh-reg',
+        make: 'veh-make',
+        model: 'veh-model',
+        odometerKm: 'veh-odo',
+        ownerName: 'veh-owner',
+        ownerPhone: 'veh-phone',
+      });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback('');
     try {
@@ -66,17 +111,25 @@ export function VehiclesClient() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...form,
-          year: Number(form.year),
-          odometerKm: Number(form.odometerKm) || 0,
+          registrationNumber: regRes.value,
+          make: makeRes.value,
+          model: modelRes.value,
+          year: Number(form.year) || new Date().getFullYear(),
+          fuelType: form.fuelType,
+          odometerKm: odoRes.value,
+          ownerName: ownerRes.value,
+          ownerPhone: phoneRes.value,
         }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setFeedback(json.error?.message || 'Unable to register vehicle');
+        if (json.error?.fields) setFormErrors(json.error.fields);
+        setModalError(json.error?.message || 'Unable to register vehicle');
       } else {
         setFeedback(`Vehicle ${json.data.registrationNumber} added.`);
         setModalOpen(false);
+        setFormErrors({});
+        setModalError('');
         setForm({
           registrationNumber: '',
           make: '',
@@ -188,10 +241,15 @@ export function VehiclesClient() {
 
       <Modal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); setFormErrors({}); setModalError(''); }}
         title="Register Customer Vehicle"
       >
-        <form onSubmit={handleAddVehicle} className="space-y-3">
+        <form onSubmit={handleAddVehicle} noValidate className="space-y-3">
+          {modalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {modalError}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="veh-reg">Registration No *</Label>
@@ -199,8 +257,12 @@ export function VehiclesClient() {
                 id="veh-reg"
                 required
                 value={form.registrationNumber}
-                onChange={(e) => setForm({ ...form, registrationNumber: e.target.value })}
-                placeholder="UP 70 CD 9001"
+                error={formErrors.registrationNumber}
+                onChange={(e) => {
+                  setForm({ ...form, registrationNumber: e.target.value.toUpperCase() });
+                  if (formErrors.registrationNumber) setFormErrors({ ...formErrors, registrationNumber: '' });
+                }}
+                placeholder="UP 70 CD 9001 or 22 BH 1234 AA"
               />
             </div>
             <div>
@@ -225,7 +287,11 @@ export function VehiclesClient() {
                 id="veh-make"
                 required
                 value={form.make}
-                onChange={(e) => setForm({ ...form, make: e.target.value })}
+                error={formErrors.make}
+                onChange={(e) => {
+                  setForm({ ...form, make: e.target.value });
+                  if (formErrors.make) setFormErrors({ ...formErrors, make: '' });
+                }}
                 placeholder="Hyundai"
               />
             </div>
@@ -235,7 +301,11 @@ export function VehiclesClient() {
                 id="veh-model"
                 required
                 value={form.model}
-                onChange={(e) => setForm({ ...form, model: e.target.value })}
+                error={formErrors.model}
+                onChange={(e) => {
+                  setForm({ ...form, model: e.target.value });
+                  if (formErrors.model) setFormErrors({ ...formErrors, model: '' });
+                }}
                 placeholder="i20 Sportz"
               />
             </div>
@@ -246,8 +316,13 @@ export function VehiclesClient() {
               <Input
                 id="veh-odo"
                 type="number"
+                min={0}
                 value={form.odometerKm}
-                onChange={(e) => setForm({ ...form, odometerKm: e.target.value })}
+                error={formErrors.odometerKm}
+                onChange={(e) => {
+                  setForm({ ...form, odometerKm: e.target.value });
+                  if (formErrors.odometerKm) setFormErrors({ ...formErrors, odometerKm: '' });
+                }}
                 placeholder="24500"
               />
             </div>
@@ -257,16 +332,26 @@ export function VehiclesClient() {
                 id="veh-owner"
                 required
                 value={form.ownerName}
-                onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
+                error={formErrors.ownerName}
+                onChange={(e) => {
+                  setForm({ ...form, ownerName: e.target.value });
+                  if (formErrors.ownerName) setFormErrors({ ...formErrors, ownerName: '' });
+                }}
               />
             </div>
           </div>
           <div>
-            <Label htmlFor="veh-phone">Owner Phone</Label>
+            <Label htmlFor="veh-phone">Owner Phone *</Label>
             <Input
               id="veh-phone"
+              type="tel"
+              required
               value={form.ownerPhone}
-              onChange={(e) => setForm({ ...form, ownerPhone: e.target.value })}
+              error={formErrors.ownerPhone}
+              onChange={(e) => {
+                setForm({ ...form, ownerPhone: e.target.value });
+                if (formErrors.ownerPhone) setFormErrors({ ...formErrors, ownerPhone: '' });
+              }}
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">

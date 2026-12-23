@@ -30,6 +30,7 @@ import { invoiceBalance } from '@/lib/invoice-balance';
 import { CounterReturnForm } from './counter-return-form';
 import { InvoiceDocument } from '@/components/invoice-document';
 import { PERMISSIONS } from '@/lib/auth/permissions';
+import { validateMoneyRupees } from '@/lib/validation';
 
 interface DiscountPolicyInfo {
   managerMaxDiscountPercent: number;
@@ -57,6 +58,9 @@ export function InvoicesClient() {
   const [method, setMethod] = useState('CASH');
   const [reference, setReference] = useState('');
   const [shareUrl, setShareUrl] = useState('');
+  const [feedbackShareUrl, setFeedbackShareUrl] = useState('');
+  const [createInvErrors, setCreateInvErrors] = useState<{ jobCardNumber?: string; exemptReason?: string }>({});
+  const [payError, setPayError] = useState('');
   const paymentRef = React.useRef('');
   const balance = view ? invoiceBalance(view.invoice) : 0;
   const canSell = can(PERMISSIONS.INVENTORY_AVAILABILITY_READ) && can(PERMISSIONS.INVENTORY_CONSUME) && can(PERMISSIONS.PAYMENTS_COLLECT);
@@ -106,6 +110,8 @@ export function InvoicesClient() {
     const response = await fetch('/api/dashboard/invoices?id=' + encodeURIComponent(id), { cache: 'no-store' });
     const json = await response.json();
     if (!response.ok) throw new Error(json.error?.message || 'Could not load the invoice');
+    setFeedbackShareUrl('');
+    setShareUrl('');
     setView(json.data);
   }
 
@@ -118,14 +124,19 @@ export function InvoicesClient() {
 
   const handleCreateInvoice = (event: React.FormEvent) => {
     event.preventDefault();
+    const nextErrs: { jobCardNumber?: string; exemptReason?: string } = {};
+    if (!jobCardNumber.trim()) nextErrs.jobCardNumber = 'Choose or enter a job card number.';
     const gstErr = validateGstPricingInput(gstPricingMode, gstExemptionReason);
-    if (gstErr) {
-      setFeedback(gstErr);
+    if (gstErr) nextErrs.exemptReason = gstErr;
+    setCreateInvErrors(nextErrs);
+    if (Object.keys(nextErrs).length > 0) {
+      if (nextErrs.jobCardNumber) document.getElementById('inv-jc')?.focus();
+      else document.getElementById('inv-gst-exempt-reason')?.focus();
       return;
     }
     void perform(async () => {
       const data = await send('/api/dashboard/invoices', 'POST', {
-        jobCardNumber,
+        jobCardNumber: jobCardNumber.trim().toUpperCase(),
         invoiceType,
         gstPricingMode,
         gstExemptionReason: gstPricingMode === 'EXEMPT' ? gstExemptionReason.trim() : undefined,
@@ -133,6 +144,7 @@ export function InvoicesClient() {
       setModalOpen(false);
       setJobCardNumber('');
       setGstExemptionReason('');
+      setCreateInvErrors({});
       await openInvoice(data.invoice.id);
       await loadInvoices();
       if (data.gstinRequired) setFeedback('Draft saved. Configure a valid GSTIN before issuing the tax invoice.');
@@ -147,19 +159,40 @@ export function InvoicesClient() {
     setShareUrl(url.toString());
   });
 
+  const requestFeedbackShare = () => view?.invoice.jobCardId && perform(async () => {
+    const data = await send('/api/dashboard/feedback/link', 'POST', { jobCardId: view.invoice.jobCardId });
+    const site = process.env.NEXT_PUBLIC_SITE_URL;
+    const url = new URL('/feedback', site?.startsWith('https://') ? site : window.location.origin);
+    url.hash = data.token;
+    setFeedbackShareUrl(url.toString());
+  });
+
   function collectPayment(event: React.FormEvent) {
     event.preventDefault();
     if (!view) return;
+    const payRes = validateMoneyRupees(payment, {
+      labelEn: 'Payment amount (₹)',
+      minRupees: 0.01,
+      maxRupees: balance / 100,
+      allowZero: false,
+    });
+    if (!payRes.valid) {
+      setPayError(payRes.error || 'Enter a valid payment amount up to the open balance.');
+      document.getElementById('invoice-payment')?.focus();
+      return;
+    }
+    setPayError('');
     void perform(async () => {
       paymentRef.current ||= 'INVOICE-' + crypto.randomUUID();
       await send('/api/dashboard/payments', 'POST', {
         invoiceNumber: view.invoice.invoiceNumber, customerName: view.invoice.customerName,
-        amountPaise: Math.round(Number(payment) * 100), paymentMethod: method,
+        amountPaise: payRes.value, paymentMethod: method,
         transactionReference: reference.trim() || paymentRef.current,
       });
       paymentRef.current = '';
       setPayment('');
       setReference('');
+      setPayError('');
       await openInvoice(view.invoice.id);
       await loadInvoices();
     });
@@ -285,12 +318,12 @@ export function InvoicesClient() {
         )}
       </Card>
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Generate invoice"
+      <Modal isOpen={modalOpen} onClose={() => { setModalOpen(false); setCreateInvErrors({}); }} title="Generate invoice"
         description="Actual parts, labour, approved discount and GST come from the job card and its approved estimate.">
-        <form onSubmit={handleCreateInvoice} className="space-y-3">
+        <form noValidate onSubmit={handleCreateInvoice} className="space-y-3">
           <Label htmlFor="inv-jc">Job card number</Label>
-          <Input id="inv-jc" list="eligible-invoice-cards" required value={jobCardNumber}
-            onChange={event => setJobCardNumber(event.target.value)} />
+          <Input id="inv-jc" list="eligible-invoice-cards" required value={jobCardNumber} error={createInvErrors.jobCardNumber}
+            onChange={event => { setJobCardNumber(event.target.value); if (createInvErrors.jobCardNumber) setCreateInvErrors({ ...createInvErrors, jobCardNumber: '' }); }} />
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="inv-type">Billing type</Label>
@@ -314,9 +347,9 @@ export function InvoicesClient() {
             {gstPricingMode === 'EXEMPT' && (
               <div className="sm:col-span-2">
                 <Label htmlFor="inv-gst-exempt-reason">Legal exemption reason</Label>
-                <Input id="inv-gst-exempt-reason" required maxLength={200} value={gstExemptionReason}
+                <Input id="inv-gst-exempt-reason" required maxLength={200} value={gstExemptionReason} error={createInvErrors.exemptReason}
                   placeholder="Enter statutory exemption reference or reason"
-                  onChange={event => setGstExemptionReason(event.target.value)} />
+                  onChange={event => { setGstExemptionReason(event.target.value); if (createInvErrors.exemptReason) setCreateInvErrors({ ...createInvErrors, exemptReason: '' }); }} />
               </div>
             )}
           </div>
@@ -353,7 +386,18 @@ export function InvoicesClient() {
                 void loadInvoices();
               }} />}
             <p>Customer udhaar across open invoices <strong>{formatPaise(view.customerUdhaarPaise)}</strong></p>
-            <Button variant="outline" disabled={busy} onClick={requestShare}>Prepare WhatsApp link</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={busy} onClick={requestShare}>Prepare WhatsApp link</Button>
+              {view.invoice.jobCardId && view.invoice.jobCardStatus === 'delivered' && (
+                view.invoice.feedbackSubmitted ? (
+                  <Badge variant="success">Feedback Submitted</Badge>
+                ) : (
+                  <Button variant="outline" disabled={busy} onClick={requestFeedbackShare}>
+                    Prepare Feedback WhatsApp link
+                  </Button>
+                )
+              )}
+            </div>
             {shareUrl && <div className="space-y-2">
               {shareUrl.startsWith('http:') && <p>Configure a customer-accessible HTTPS URL before sharing outside this computer.</p>}
               <a className="font-semibold text-green-800 underline" rel="noopener noreferrer" target="_blank"
@@ -363,13 +407,23 @@ export function InvoicesClient() {
                 Share on WhatsApp
               </a>
             </div>}
-            {balance > 0 && can(PERMISSIONS.PAYMENTS_COLLECT) && <form onSubmit={collectPayment} className="space-y-2 border-t pt-3">
+            {feedbackShareUrl && <div className="space-y-1">
+              <a className="font-semibold text-emerald-700 underline" rel="noopener noreferrer" target="_blank"
+                href={'https://wa.me/' + (/[6-9]\d{9}$/.test(view.invoice.customerPhone.replace(/\D/g, ''))
+                  ? '91' + view.invoice.customerPhone.replace(/\D/g, '').slice(-10) : '') +
+                  '?text=' + encodeURIComponent(
+                    `Namaste ${view.invoice.customerName}, thank you for visiting Shree Ram Motors (${view.invoice.registrationNumber}). Please share your 1-minute service feedback here: ${feedbackShareUrl}`
+                  )}>
+                Share Feedback on WhatsApp
+              </a>
+            </div>}
+            {balance > 0 && can(PERMISSIONS.PAYMENTS_COLLECT) && <form noValidate onSubmit={collectPayment} className="space-y-2 border-t pt-3">
               <h3 className="font-semibold">Record payment</h3>
-              <Label htmlFor="invoice-payment">Amount (?)</Label>
-              <div className="flex gap-2">
-                <Input id="invoice-payment" type="number" step="0.01" min="0.01" max={balance / 100} required value={payment}
-                  onChange={event => setPayment(event.target.value)} />
-                <Button variant="outline" size="sm" onClick={() => setPayment((balance / 100).toFixed(2))}>Use full balance</Button>
+              <Label htmlFor="invoice-payment">Amount (₹)</Label>
+              <div className="flex gap-2 items-start">
+                <Input id="invoice-payment" type="number" step="0.01" min="0.01" max={balance / 100} required value={payment} error={payError}
+                  onChange={event => { setPayment(event.target.value); if (payError) setPayError(''); }} />
+                <Button variant="outline" size="sm" onClick={() => { setPayment((balance / 100).toFixed(2)); setPayError(''); }}>Use full balance</Button>
               </div>
               <Label htmlFor="invoice-method">Payment method</Label>
               <Select id="invoice-method" value={method} onChange={event => setMethod(event.target.value)}>

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { SrmLogoHorizontal, SrmShieldWatermark } from '@/components/brand/srm-brand';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { validateMoneyRupees } from '@/lib/validation';
 
 interface EmployeeSalaryInfo {
   id: string;
@@ -237,19 +238,25 @@ export function PayrollClient() {
           </label>
           <Button
             disabled={busy || !profEmp}
-            onClick={() =>
-              postAction(
+            onClick={() => {
+              const rateRes = validateMoneyRupees(profRate, { labelEn: 'Base rate (₹)', allowZero: true });
+              const otRes = validateMoneyRupees(profOtRate || '0', { labelEn: 'Overtime hourly rate (₹)', allowZero: true, required: false });
+              if (!rateRes.valid || !otRes.valid) {
+                setError(rateRes.error || otRes.error || 'Enter valid salary rates.');
+                return;
+              }
+              void postAction(
                 {
                   action: 'saveProfile',
                   employeeId: profEmp,
                   salaryType: profType,
-                  baseRatePaise: Math.round(Number(profRate || 0) * 100),
-                  overtimeHourlyRatePaise: Math.round(Number(profOtRate || 0) * 100),
+                  baseRatePaise: rateRes.value,
+                  overtimeHourlyRatePaise: otRes.value,
                   deductAbsentDays: deductAbsent,
                 },
                 'Salary profile saved.',
-              )
-            }
+              );
+            }}
           >
             Save Profile / Revision
           </Button>
@@ -281,18 +288,23 @@ export function PayrollClient() {
             </select>
           </div>
           <Button
-            disabled={busy || !advEmp || !advAmt}
-            onClick={() =>
-              postAction(
+            disabled={busy || !advEmp}
+            onClick={() => {
+              const advRes = validateMoneyRupees(advAmt, { labelEn: 'Advance amount (₹)', allowZero: false });
+              if (!advRes.valid) {
+                setError(advRes.error || 'Enter a positive advance amount.');
+                return;
+              }
+              void postAction(
                 {
                   action: 'issueAdvance',
                   employeeId: advEmp,
-                  amountPaise: Math.round(Number(advAmt) * 100),
+                  amountPaise: advRes.value,
                   method: advMethod,
                 },
                 'Salary advance recorded.',
-              )
-            }
+              );
+            }}
           >
             Record Advance
           </Button>

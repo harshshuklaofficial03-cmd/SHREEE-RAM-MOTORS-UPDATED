@@ -11,6 +11,14 @@ import { Modal } from '@/components/ui/modal';
 import type { StaffAccountRecord } from '@/lib/services/workshop-store';
 import type { InternalMechanic } from '@/lib/mock-data';
 import { formatDate } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateEmailAddress,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+} from '@/lib/validation';
 
 interface ConfigurablePerm {
   key: string;
@@ -29,6 +37,10 @@ export function TeamClient() {
   const [editingPermsUser, setEditingPermsUser] = useState<StaffAccountRecord | null>(null);
   const [selectedPerms, setSelectedPerms] = useState<string[]>([]);
   const [mechModalOpen, setMechModalOpen] = useState(false);
+  const [mgrErrors, setMgrErrors] = useState<Record<string, string>>({});
+  const [mgrModalError, setMgrModalError] = useState('');
+  const [mechErrors, setMechErrors] = useState<Record<string, string>>({});
+  const [mechModalError, setMechModalError] = useState('');
 
   const [mgrForm, setMgrForm] = useState({
     fullName: '',
@@ -78,18 +90,48 @@ export function TeamClient() {
 
   const handleCreateManager = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMgrModalError('');
+    const nextErrors: Record<string, string> = {};
+    const nameRes = validateMeaningfulName(mgrForm.fullName, { labelEn: 'Full name' });
+    const emailRes = validateEmailAddress(mgrForm.email, { required: true });
+    const phoneRes = validateIndianMobile(mgrForm.phone, { required: true });
+    collectFieldError(nextErrors, 'fullName', nameRes);
+    collectFieldError(nextErrors, 'email', emailRes);
+    collectFieldError(nextErrors, 'phone', phoneRes);
+    if (!mgrForm.password.trim() || mgrForm.password.length < 8 || mgrForm.password.length > 128) {
+      nextErrors.password = 'Temporary password must be between 8 and 128 characters.';
+    }
+    setMgrErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        fullName: 'mgr-name',
+        email: 'mgr-email',
+        phone: 'mgr-phone',
+        password: 'mgr-pass',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mgrForm),
+      body: JSON.stringify({
+        ...mgrForm,
+        fullName: nameRes.value,
+        email: emailRes.value,
+        phone: phoneRes.value,
+      }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to create Manager account');
+      if (json.error?.fields) setMgrErrors(json.error.fields);
+      setMgrModalError(json.error?.message || 'Unable to create Manager account');
     } else {
       setFeedback(`Created Manager account for ${json.data.fullName} (${json.data.email}).`);
       setCreateMgrOpen(false);
+      setMgrErrors({});
+      setMgrModalError('');
       setMgrForm({
         fullName: '',
         email: '',
@@ -137,18 +179,44 @@ export function TeamClient() {
 
   const handleAddMechanic = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMechModalError('');
+    const nextErrors: Record<string, string> = {};
+    const nameRes = validateMeaningfulName(mechForm.fullName, { labelEn: 'Technician name' });
+    const specRes = validateMeaningfulText(mechForm.specialization, { labelEn: 'Specialization', minLen: 2, maxLen: 120, minLetters: 2 });
+    const phoneRes = validateIndianMobile(mechForm.phone, { required: false, labelEn: 'mobile number' });
+    collectFieldError(nextErrors, 'fullName', nameRes);
+    collectFieldError(nextErrors, 'specialization', specRes);
+    collectFieldError(nextErrors, 'phone', phoneRes);
+    setMechErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        fullName: 'mech-name',
+        specialization: 'mech-spec',
+        phone: 'mech-phone',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/mechanics', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mechForm),
+      body: JSON.stringify({
+        ...mechForm,
+        fullName: nameRes.value,
+        specialization: specRes.value,
+        phone: phoneRes.value,
+      }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to add internal mechanic');
+      if (json.error?.fields) setMechErrors(json.error.fields);
+      setMechModalError(json.error?.message || 'Unable to add internal mechanic');
     } else {
       setFeedback(`Added internal mechanic ${json.data.fullName} (no login access).`);
       setMechModalOpen(false);
+      setMechErrors({});
+      setMechModalError('');
       setMechForm({
         fullName: '',
         specialization: '',
@@ -278,12 +346,17 @@ export function TeamClient() {
       {/* CREATE MANAGER MODAL */}
       <Modal
         isOpen={createMgrOpen}
-        onClose={() => setCreateMgrOpen(false)}
+        onClose={() => { setCreateMgrOpen(false); setMgrErrors({}); setMgrModalError(''); }}
         maxWidth="xl"
         title="Create Workshop Manager Account"
         description="Assign login credentials and exact operational capabilities."
       >
-        <form onSubmit={handleCreateManager} className="space-y-4">
+        <form onSubmit={handleCreateManager} noValidate className="space-y-4">
+          {mgrModalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {mgrModalError}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="mgr-name">Full Name *</Label>
@@ -291,7 +364,11 @@ export function TeamClient() {
                 id="mgr-name"
                 required
                 value={mgrForm.fullName}
-                onChange={(e) => setMgrForm({ ...mgrForm, fullName: e.target.value })}
+                error={mgrErrors.fullName}
+                onChange={(e) => {
+                  setMgrForm({ ...mgrForm, fullName: e.target.value });
+                  if (mgrErrors.fullName) setMgrErrors({ ...mgrErrors, fullName: '' });
+                }}
               />
             </div>
             <div>
@@ -301,7 +378,11 @@ export function TeamClient() {
                 type="email"
                 required
                 value={mgrForm.email}
-                onChange={(e) => setMgrForm({ ...mgrForm, email: e.target.value })}
+                error={mgrErrors.email}
+                onChange={(e) => {
+                  setMgrForm({ ...mgrForm, email: e.target.value });
+                  if (mgrErrors.email) setMgrErrors({ ...mgrErrors, email: '' });
+                }}
               />
             </div>
           </div>
@@ -310,9 +391,14 @@ export function TeamClient() {
               <Label htmlFor="mgr-phone">Mobile Number *</Label>
               <Input
                 id="mgr-phone"
+                type="tel"
                 required
                 value={mgrForm.phone}
-                onChange={(e) => setMgrForm({ ...mgrForm, phone: e.target.value })}
+                error={mgrErrors.phone}
+                onChange={(e) => {
+                  setMgrForm({ ...mgrForm, phone: e.target.value });
+                  if (mgrErrors.phone) setMgrErrors({ ...mgrErrors, phone: '' });
+                }}
               />
             </div>
             <div>
@@ -322,7 +408,11 @@ export function TeamClient() {
                 required
                 minLength={8}
                 value={mgrForm.password}
-                onChange={(e) => setMgrForm({ ...mgrForm, password: e.target.value })}
+                error={mgrErrors.password}
+                onChange={(e) => {
+                  setMgrForm({ ...mgrForm, password: e.target.value });
+                  if (mgrErrors.password) setMgrErrors({ ...mgrErrors, password: '' });
+                }}
               />
             </div>
           </div>
@@ -424,18 +514,27 @@ export function TeamClient() {
       {/* ADD INTERNAL MECHANIC MODAL */}
       <Modal
         isOpen={mechModalOpen}
-        onClose={() => setMechModalOpen(false)}
+        onClose={() => { setMechModalOpen(false); setMechErrors({}); setMechModalError(''); }}
         title="Add Internal Workshop Technician"
         description="Mechanics are managed internally and are never assigned login credentials."
       >
-        <form onSubmit={handleAddMechanic} className="space-y-3">
+        <form onSubmit={handleAddMechanic} noValidate className="space-y-3">
+          {mechModalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {mechModalError}
+            </p>
+          )}
           <div>
             <Label htmlFor="mech-name">Technician Name *</Label>
             <Input
               id="mech-name"
               required
               value={mechForm.fullName}
-              onChange={(e) => setMechForm({ ...mechForm, fullName: e.target.value })}
+              error={mechErrors.fullName}
+              onChange={(e) => {
+                setMechForm({ ...mechForm, fullName: e.target.value });
+                if (mechErrors.fullName) setMechErrors({ ...mechErrors, fullName: '' });
+              }}
             />
           </div>
           <div>
@@ -444,7 +543,11 @@ export function TeamClient() {
               id="mech-spec"
               required
               value={mechForm.specialization}
-              onChange={(e) => setMechForm({ ...mechForm, specialization: e.target.value })}
+              error={mechErrors.specialization}
+              onChange={(e) => {
+                setMechForm({ ...mechForm, specialization: e.target.value });
+                if (mechErrors.specialization) setMechErrors({ ...mechErrors, specialization: '' });
+              }}
               placeholder="e.g. AC & Cooling Diagnostics"
             />
           </div>
@@ -461,8 +564,13 @@ export function TeamClient() {
               <Label htmlFor="mech-phone">Phone (Internal Roster)</Label>
               <Input
                 id="mech-phone"
+                type="tel"
                 value={mechForm.phone}
-                onChange={(e) => setMechForm({ ...mechForm, phone: e.target.value })}
+                error={mechErrors.phone}
+                onChange={(e) => {
+                  setMechForm({ ...mechForm, phone: e.target.value });
+                  if (mechErrors.phone) setMechErrors({ ...mechErrors, phone: '' });
+                }}
               />
             </div>
           </div>

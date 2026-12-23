@@ -195,6 +195,7 @@ export function GalleryClient() {
                   >
                     <Image
                       src={item.imageUrl}
+                      data-srm-photo={item.imageUrl.split('/').pop()?.split('.')[0]}
                       alt={lang === 'hi' ? item.altHi : item.alt}
                       fill
                       priority={index === 0}
@@ -305,6 +306,7 @@ export function GalleryClient() {
               <div className="relative w-full h-full max-w-6xl max-h-[76dvh]">
                 <Image
                   src={selectedPhoto.imageUrl}
+                  data-srm-photo={selectedPhoto.imageUrl.split('/').pop()?.split('.')[0]}
                   alt={lang === 'hi' ? selectedPhoto.altHi : selectedPhoto.alt}
                   fill
                   sizes="100vw"

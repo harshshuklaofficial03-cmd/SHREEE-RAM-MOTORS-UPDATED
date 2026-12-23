@@ -160,15 +160,117 @@ export interface WorkshopJobCardDto {
     unitPricePaise: number;
   }>;
   laborItems: Array<{
+    id?: string;
     description: string;
-    hours: number;
+    hours?: number | null;
     amountPaise: number;
   }>;
   supervisorName: string;
   assignedMechanicName?: string;
+  hasCustomerLink?: boolean;
+  hasVehicleLink?: boolean;
+  gstEnabled?: boolean;
   estimateStatus?: 'none' | 'sent' | 'approved' | 'rejected';
+  workPerformed?: string;
   estimatedCompletion: string;
   createdAt: string;
+}
+
+export interface CustomerVisitRecordDto {
+  jobCard: WorkshopJobCardDto;
+  estimate: RepairEstimate | null;
+  invoice: WorkshopInvoiceDto | null;
+  paymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID' | 'NO_INVOICE';
+}
+
+export interface CustomerVehicleHistoryDto {
+  vehicle: WorkshopVehicleDto;
+  visits: CustomerVisitRecordDto[];
+}
+
+export interface CustomerProfileDto {
+  customer: {
+    id: string;
+    name: string;
+    phone: string;
+    email: string;
+    lastVisit: string;
+    status: 'ACTIVE' | 'INACTIVE';
+  };
+  vehicles: CustomerVehicleHistoryDto[];
+  unlinkedVisits: CustomerVisitRecordDto[];
+  adminSummary?: {
+    lifetimeSpendPaise: number;
+    outstandingBalancePaise: number;
+    totalBilledPaise: number;
+    totalVisits: number;
+    paidInvoicesCount: number;
+    unpaidInvoicesCount: number;
+  };
+}
+
+export interface InvoiceProfitLineDto {
+  description: string;
+  isLabor: boolean;
+  customerSupplied: boolean;
+  netQuantity: number;
+  returnedQuantity: number;
+  unitPricePaise: number;
+  costPricePaise: number | null;
+  sellingTotalPaise: number;
+  costTotalPaise: number | null;
+  hasMissingCost: boolean;
+}
+
+export interface InvoiceProfitRowDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  jobCardNumber: string;
+  saleSource: 'job_card' | 'counter';
+  issueDate: string;
+  customerName: string;
+  registrationNumber: string;
+  status: string;
+  partsCostPaise: number;
+  partsSellingPaise: number;
+  labourRevenuePaise: number;
+  discountPaise: number;
+  netRevenueExclGstPaise: number;
+  grossProfitPaise: number | null;
+  hasIncompleteCost: boolean;
+  missingCostItemsCount: number;
+  hasReturns: boolean;
+  items: InvoiceProfitLineDto[];
+}
+
+export interface DateProfitSummaryDto {
+  date: string;
+  invoicesCount: number;
+  partsCostPaise: number;
+  partsSellingPaise: number;
+  labourRevenuePaise: number;
+  discountPaise: number;
+  netRevenueExclGstPaise: number;
+  confirmedGrossProfitPaise: number;
+  incompleteCount: number;
+}
+
+export interface AdminProfitabilityReportDto {
+  preset: string;
+  fromDate: string;
+  toDate: string;
+  totals: {
+    invoicesCount: number;
+    partsCostPaise: number;
+    partsSellingPaise: number;
+    labourRevenuePaise: number;
+    discountPaise: number;
+    netRevenueExclGstPaise: number;
+    confirmedGrossProfitPaise: number;
+    incompleteCount: number;
+  };
+  dateSummary: DateProfitSummaryDto[];
+  invoiceProfits: InvoiceProfitRowDto[];
 }
 
 export interface WorkshopInventoryRecord {
@@ -233,6 +335,9 @@ export interface WorkshopInvoiceDto {
   estimateRevision?: number;
   id: string;
   invoiceNumber: string;
+  jobCardId?: string;
+  jobCardStatus?: string;
+  feedbackSubmitted?: boolean;
   jobCardNumber: string;
   customerName: string;
   customerPhone: string;
@@ -314,6 +419,7 @@ export interface BusinessSettingsState {
   gstin: string;
   invoicePrefix: string;
   invoiceTerms: string;
+  googleReviewUrl?: string;
   managerMaxDiscountPercent: number;
   managerMaxDiscountPaise: number;
   servicePricing: Array<{
@@ -337,4 +443,63 @@ export interface AuditLogEntry {
   resourceId?: string;
   summary: string;
   createdAt: string;
+}
+
+export interface FeedbackLinkAccessDto {
+  jobCardNumber: string;
+  customerName: string;
+  carModel: string;
+  registrationNumber: string;
+  deliveredAt?: string;
+  alreadySubmitted: boolean;
+  googleReviewUrl: string;
+  existingFeedback?: {
+    overallRating: number;
+    serviceQualityRating: number;
+    staffBehaviourRating: number;
+    pricingRating: number;
+    deliveryRating: number;
+    comment: string;
+    publicConsent: boolean;
+    submittedAt: string;
+  };
+}
+
+export interface CustomerFeedbackDto {
+  id: string;
+  jobCardId: string;
+  jobCardNumber: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  registrationNumber: string;
+  carModel: string;
+  overallRating: number;
+  serviceQualityRating: number;
+  staffBehaviourRating: number;
+  pricingRating: number;
+  deliveryRating: number;
+  comment: string;
+  language: 'en' | 'hi';
+  publicConsent: boolean;
+  adminApprovedForPublic: boolean;
+  approvedAt?: string;
+  isLowRatingAlert: boolean;
+  resolutionStatus: 'none' | 'open' | 'in_progress' | 'resolved';
+  resolutionNotes: string;
+  resolvedByName?: string;
+  resolvedAt?: string;
+  submittedAt: string;
+}
+
+export interface PublicTestimonialDto {
+  id: string;
+  customerDisplayName: string;
+  carModel: string;
+  overallRating: number;
+  serviceQualityRating: number;
+  comment: string;
+  submittedAt: string;
 }

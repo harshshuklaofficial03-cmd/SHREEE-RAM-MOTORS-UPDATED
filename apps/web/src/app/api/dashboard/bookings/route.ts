@@ -1,4 +1,15 @@
 import { parseArrival } from '@/lib/intake';
+import {
+  apiValidationError,
+  collectFieldError,
+  getTodayIstDate,
+  validateBookingDate,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+  validateOptionalNotes,
+  validateVehicleRegistration,
+} from '@/lib/validation';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/session';
 import { hasPermission, PERMISSIONS } from '@/lib/auth/permissions';
@@ -59,51 +70,58 @@ export async function POST(request: NextRequest) {
   const arrival = parseArrival(body);
   if (!arrival) return NextResponse.json({ success: false, error: { code: 'INVALID_ARRIVAL', message: 'Choose a valid arrival method and provide a pickup address of up to 500 characters for home pickup.' } }, { status: 400 });
 
-  const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
-  const customerPhoneRaw = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
-  const registrationNumber =
-    typeof body.registrationNumber === 'string' ? body.registrationNumber.trim().toUpperCase() : '';
-  const carModel = typeof body.carModel === 'string' ? body.carModel.trim() : '';
-  const serviceCategory =
-    typeof body.serviceCategory === 'string' && body.serviceCategory.trim()
-      ? body.serviceCategory.trim()
-      : 'General Periodic Maintenance';
-  const preferredDate =
+  const nameRes = validateMeaningfulName(body.customerName, {
+    labelEn: 'Customer name',
+    minLen: 2,
+    maxLen: 100,
+  });
+  const phoneRes = validateIndianMobile(body.customerPhone, { required: true });
+  const regRes = validateVehicleRegistration(body.registrationNumber, { required: true });
+  const modelRes = validateMeaningfulText(body.carModel, {
+    labelEn: 'Car model',
+    minLen: 2,
+    maxLen: 80,
+    minLetters: 1,
+  });
+  const rawDate =
     typeof body.preferredDate === 'string' && body.preferredDate.trim()
       ? body.preferredDate.trim()
-      : new Date().toISOString().slice(0, 10);
+      : getTodayIstDate();
+  const dateRes = validateBookingDate(rawDate, { allowPast: false, rejectFriday: false });
+  const notesRes = validateOptionalNotes(body.notes, { labelEn: 'Intake notes', maxLen: 500 });
+
+  const fieldErrors: Record<string, string> = {};
+  collectFieldError(fieldErrors, 'customerName', nameRes);
+  collectFieldError(fieldErrors, 'customerPhone', phoneRes);
+  collectFieldError(fieldErrors, 'registrationNumber', regRes);
+  collectFieldError(fieldErrors, 'carModel', modelRes);
+  collectFieldError(fieldErrors, 'preferredDate', dateRes);
+  collectFieldError(fieldErrors, 'notes', notesRes);
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const serviceCategory =
+    typeof body.serviceCategory === 'string' && body.serviceCategory.trim()
+      ? body.serviceCategory.trim().slice(0, 100)
+      : 'General Periodic Maintenance';
   const preferredTimeSlot =
     typeof body.preferredTimeSlot === 'string' && body.preferredTimeSlot.trim()
-      ? body.preferredTimeSlot.trim()
+      ? body.preferredTimeSlot.trim().slice(0, 40)
       : 'Walk-in Desk';
-  const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
-
-  if (!customerName || !customerPhoneRaw || !registrationNumber || !carModel) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Customer name, phone, registration number, and car model are required',
-        },
-      },
-      { status: 400 },
-    );
-  }
 
   try {
     const created = await createWalkInBooking(
       {
         ...arrival,
-        customerName,
-        customerPhoneRaw,
-        registrationNumber,
-        carModel,
+        customerName: nameRes.value,
+        customerPhoneRaw: phoneRes.value,
+        registrationNumber: regRes.value,
+        carModel: modelRes.value,
         serviceCategory,
-        preferredDate,
+        preferredDate: dateRes.value,
         preferredTimeSlot,
-        notes,
+        notes: notesRes.value,
       },
       auth.session,
     );

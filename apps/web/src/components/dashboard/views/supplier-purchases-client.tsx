@@ -12,6 +12,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import type { InventoryItemDto } from '@/lib/auth/redaction';
 import { MAX_PURCHASE_ATTACHMENT_BYTES, type PurchaseDto, type SupplierBalanceDto } from '@/lib/purchase-types';
 import { formatPaise } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIntegerInput,
+  validateIsoCalendarDate,
+  validateMeaningfulName,
+  validateMoneyRupees,
+} from '@/lib/validation';
 
 const endpoint = '/api/dashboard/inventory/purchases';
 
@@ -35,6 +43,7 @@ function PurchaseForm({ suppliers, onSaved }: { suppliers: SupplierBalanceDto[];
   const [attachment, setAttachment] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [searchError, setSearchError] = useState('');
   const product = catalog.find(item => item.id === selected) || catalog[0];
 
@@ -67,6 +76,43 @@ function PurchaseForm({ suppliers, onSaved }: { suppliers: SupplierBalanceDto[];
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError('');
+    const nextErrors: Record<string, string> = {};
+    const supRes = validateMeaningfulName(supplier, { labelEn: 'Supplier name', minLen: 2, maxLen: 120 });
+    const invNo = invoiceNumber.trim().toUpperCase();
+    const dateRes = validateIsoCalendarDate(invoiceDate, { labelEn: 'Invoice date', required: true });
+    collectFieldError(nextErrors, 'supplier', supRes);
+    if (!invNo || invNo.length > 80) nextErrors.invoiceNumber = 'Supplier invoice number is required.';
+    collectFieldError(nextErrors, 'invoiceDate', dateRes);
+
+    const parsedLines: Array<{ inventoryId: string; quantity: number; ratePaise: number; gstPercent: number }> = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      const qRes = validateIntegerInput(line.quantity, { labelEn: 'Quantity', min: 1, max: 100000 });
+      const rRes = validateMoneyRupees(line.rate, { labelEn: 'Purchase rate (₹)', allowZero: true });
+      const gstNum = Number(line.gst);
+      if (!qRes.valid) nextErrors[`qty_${i}`] = qRes.error || 'Invalid quantity.';
+      if (!rRes.valid) nextErrors[`rate_${i}`] = rRes.error || 'Invalid rate.';
+      if (!Number.isFinite(gstNum) || gstNum < 0 || gstNum > 100) nextErrors[`gst_${i}`] = 'GST % must be 0–100.';
+      if (qRes.valid && rRes.valid && Number.isFinite(gstNum) && gstNum >= 0 && gstNum <= 100) {
+        parsedLines.push({
+          inventoryId: line.product.id,
+          quantity: qRes.value,
+          ratePaise: rRes.value,
+          gstPercent: gstNum,
+        });
+      }
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        supplier: 'purchase-supplier',
+        invoiceNumber: 'purchase-number',
+        invoiceDate: 'purchase-date',
+      });
+      return;
+    }
+
     setBusy(true);
     try {
       if (attachment && attachment.size > MAX_PURCHASE_ATTACHMENT_BYTES) {
@@ -74,10 +120,7 @@ function PurchaseForm({ suppliers, onSaved }: { suppliers: SupplierBalanceDto[];
       }
       const body = new FormData();
       body.set('purchase', JSON.stringify({
-        supplier, invoiceNumber, invoiceDate, lines: lines.map(line => ({
-          inventoryId: line.product.id, quantity: Number(line.quantity),
-          ratePaise: Math.round(Number(line.rate) * 100), gstPercent: Number(line.gst),
-        })),
+        supplier: supRes.value, invoiceNumber: invNo, invoiceDate: dateRes.value, lines: parsedLines,
       }));
       if (attachment) body.set('attachment', attachment);
       onSaved(await request<PurchaseDto>(endpoint, { method: 'POST', body }));
@@ -86,17 +129,20 @@ function PurchaseForm({ suppliers, onSaved }: { suppliers: SupplierBalanceDto[];
     } finally { setBusy(false); }
   }
 
-  return <form onSubmit={submit} className="space-y-4">
+  return <form noValidate onSubmit={submit} className="space-y-4">
     <div className="grid gap-3 sm:grid-cols-3">
       <div><Label htmlFor="purchase-supplier">Supplier name</Label>
-        <Input id="purchase-supplier" required maxLength={120} list="purchase-suppliers" value={supplier} onChange={e => setSupplier(e.target.value)} />
+        <Input id="purchase-supplier" required maxLength={120} list="purchase-suppliers" value={supplier} error={fieldErrors.supplier}
+          onChange={e => { setSupplier(e.target.value); if (fieldErrors.supplier) setFieldErrors({ ...fieldErrors, supplier: '' }); }} />
         <datalist id="purchase-suppliers">{suppliers.map(s => <option key={s.supplier} value={s.supplier} />)}</datalist>
       </div>
       <div><Label htmlFor="purchase-number">Supplier invoice number</Label>
-        <Input id="purchase-number" required maxLength={80} value={invoiceNumber} onChange={e => setInvoiceNumber(e.target.value)} />
+        <Input id="purchase-number" required maxLength={80} value={invoiceNumber} error={fieldErrors.invoiceNumber}
+          onChange={e => { setInvoiceNumber(e.target.value); if (fieldErrors.invoiceNumber) setFieldErrors({ ...fieldErrors, invoiceNumber: '' }); }} />
       </div>
       <div><Label htmlFor="purchase-date">Invoice date</Label>
-        <Input id="purchase-date" type="date" required value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
+        <Input id="purchase-date" type="date" required value={invoiceDate} error={fieldErrors.invoiceDate}
+          onChange={e => { setInvoiceDate(e.target.value); if (fieldErrors.invoiceDate) setFieldErrors({ ...fieldErrors, invoiceDate: '' }); }} />
       </div>
     </div>
     <div>

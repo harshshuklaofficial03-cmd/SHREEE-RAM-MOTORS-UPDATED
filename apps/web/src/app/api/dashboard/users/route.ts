@@ -8,6 +8,13 @@ import {
   recordAuditLog,
   updateManagerAccount,
 } from '@/lib/services/workshop-store';
+import {
+  apiValidationError,
+  collectFieldError,
+  validateEmailAddress,
+  validateIndianMobile,
+  validateMeaningfulName,
+} from '@/lib/validation';
 
 /**
  * Strictly Admin (OWNER) only — Manager account creation & permission management.
@@ -45,27 +52,28 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
-  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-  const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const nameRes = validateMeaningfulName(body.fullName, { labelEn: 'Full name', minLen: 2, maxLen: 100 });
+  const emailRes = validateEmailAddress(body.email, { required: true });
+  const phoneRes = validateIndianMobile(body.phone, { required: true });
   const password = typeof body.password === 'string' ? body.password : '';
   const permissions = Array.isArray(body.permissions)
     ? body.permissions.filter((p): p is string => typeof p === 'string')
     : undefined;
 
-  if (!fullName || !email || !phone || password.length < 8) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Full name, email, phone, and password (min 8 chars) are required',
-        },
-      },
-      { status: 400 },
-    );
+  const fieldErrors: Record<string, string> = {};
+  collectFieldError(fieldErrors, 'fullName', nameRes);
+  collectFieldError(fieldErrors, 'email', emailRes);
+  collectFieldError(fieldErrors, 'phone', phoneRes);
+  if (!password.trim() || password.length < 8 || password.length > 128) {
+    fieldErrors.password = 'Temporary password must be between 8 and 128 characters.';
   }
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const fullName = nameRes.value;
+  const email = emailRes.value;
+  const phone = phoneRes.value;
 
   try {
     const created = await createManagerAccount({

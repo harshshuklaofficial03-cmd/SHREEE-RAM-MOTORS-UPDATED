@@ -18,6 +18,12 @@ import {
 } from '@/components/ui/table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { formatDate, formatPaise } from '@/lib/utils';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateMeaningfulName,
+  validateMoneyRupees,
+} from '@/lib/validation';
 import type { WorkshopPaymentDto } from '@/lib/domain-types';
 
 export function PaymentsClient() {
@@ -25,6 +31,8 @@ export function PaymentsClient() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [modalError, setModalError] = useState('');
 
   const [form, setForm] = useState({
     invoiceNumber: 'INV-2026-088',
@@ -53,26 +61,47 @@ export function PaymentsClient() {
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError('');
+    const nextErrors: Record<string, string> = {};
+    const inv = form.invoiceNumber.trim().toUpperCase();
+    if (!inv || inv.length > 60) nextErrors.invoiceNumber = 'Invoice number is required.';
+    const custRes = validateMeaningfulName(form.customerName, { labelEn: 'Customer name' });
+    const amtRes = validateMoneyRupees(form.amountRupees, { labelEn: 'Collected amount (₹)', allowZero: false });
+    collectFieldError(nextErrors, 'customerName', custRes);
+    collectFieldError(nextErrors, 'amountPaise', amtRes);
+    setFormErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        invoiceNumber: 'pmt-inv',
+        customerName: 'pmt-cust',
+        amountPaise: 'pmt-amt',
+      });
+      return;
+    }
+
     setFeedback('');
     const res = await fetch('/api/dashboard/payments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        invoiceNumber: form.invoiceNumber,
-        customerName: form.customerName,
-        amountPaise: Math.round((Number(form.amountRupees) || 0) * 100),
+        invoiceNumber: inv,
+        customerName: custRes.value,
+        amountPaise: amtRes.value,
         paymentMethod: form.paymentMethod,
-        transactionReference: form.transactionReference,
+        transactionReference: form.transactionReference.trim(),
       }),
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      setFeedback(json.error?.message || 'Unable to record payment');
+      if (json.error?.fields) setFormErrors(json.error.fields);
+      setModalError(json.error?.message || 'Unable to record payment');
     } else {
       setFeedback(
         `Collected ${formatPaise(json.data.amountPaise)} for ${json.data.invoiceNumber} (${json.data.paymentMethod}).`,
       );
       setModalOpen(false);
+      setFormErrors({});
+      setModalError('');
       loadPayments();
     }
   };
@@ -163,10 +192,15 @@ export function PaymentsClient() {
 
       <Modal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); setFormErrors({}); setModalError(''); }}
         title="Collect Counter Payment"
       >
-        <form onSubmit={handleRecordPayment} className="space-y-3">
+        <form onSubmit={handleRecordPayment} noValidate className="space-y-3">
+          {modalError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              {modalError}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="pmt-inv">Invoice Number *</Label>
@@ -174,7 +208,11 @@ export function PaymentsClient() {
                 id="pmt-inv"
                 required
                 value={form.invoiceNumber}
-                onChange={(e) => setForm({ ...form, invoiceNumber: e.target.value })}
+                error={formErrors.invoiceNumber}
+                onChange={(e) => {
+                  setForm({ ...form, invoiceNumber: e.target.value.toUpperCase() });
+                  if (formErrors.invoiceNumber) setFormErrors({ ...formErrors, invoiceNumber: '' });
+                }}
               />
             </div>
             <div>
@@ -183,7 +221,11 @@ export function PaymentsClient() {
                 id="pmt-cust"
                 required
                 value={form.customerName}
-                onChange={(e) => setForm({ ...form, customerName: e.target.value })}
+                error={formErrors.customerName}
+                onChange={(e) => {
+                  setForm({ ...form, customerName: e.target.value });
+                  if (formErrors.customerName) setFormErrors({ ...formErrors, customerName: '' });
+                }}
               />
             </div>
           </div>
@@ -193,9 +235,15 @@ export function PaymentsClient() {
               <Input
                 id="pmt-amt"
                 type="number"
+                min="0.01"
+                step="0.01"
                 required
                 value={form.amountRupees}
-                onChange={(e) => setForm({ ...form, amountRupees: e.target.value })}
+                error={formErrors.amountPaise}
+                onChange={(e) => {
+                  setForm({ ...form, amountRupees: e.target.value });
+                  if (formErrors.amountPaise) setFormErrors({ ...formErrors, amountPaise: '' });
+                }}
               />
             </div>
             <div>

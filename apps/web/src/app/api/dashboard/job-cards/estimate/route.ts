@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth/session';
 import { PERMISSIONS, hasPermission } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import { decideRepairEstimate, getRepairEstimate, publishRepairEstimate, WorkshopOperationError } from '@/lib/services/workshop-data';
+import { apiValidationError } from '@/lib/validation';
 
 function errorResponse(error: unknown) {
   if (error instanceof WorkshopOperationError) {
@@ -32,11 +33,24 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body.id !== 'string') {
     return NextResponse.json({ success: false, error: { message: 'Job card ID required' } }, { status: 400 });
   }
+  if (body.action === 'publish') {
+    const discountPaise = body.discountPaise;
+    if (typeof discountPaise !== 'number' || !Number.isSafeInteger(discountPaise) || discountPaise < 0 || discountPaise > 100000000) {
+      return apiValidationError({ discount: 'Enter a valid non-negative discount amount.' });
+    }
+  } else if (body.action === 'approved' || body.action === 'rejected') {
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (note.length < 2 || note.length > 500) {
+      return apiValidationError({ note: 'Enter an in-person decision note (2–500 characters).' });
+    }
+  } else {
+    return apiValidationError({}, 'Choose a valid estimate action.');
+  }
   try {
     const data = body.action === 'publish'
       ? await publishRepairEstimate(body.id, body.discountPaise, auth.session)
       : { estimate: await decideRepairEstimate({ cardId: body.id, revision: body.revision,
-          decision: body.action === 'approved' || body.action === 'rejected' ? body.action : undefined,
+          decision: body.action,
           note: typeof body.note === 'string' ? body.note.trim() : '', actor: auth.session }) };
     return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

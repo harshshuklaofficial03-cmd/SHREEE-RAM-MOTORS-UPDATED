@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import { getWhatsAppEnquiryUrl, WORKSHOP_CONFIG } from '@/lib/config';
 import { useLanguage } from '@/components/public/language-context';
+import {
+  collectFieldError,
+  focusFirstInvalidElement,
+  validateIndianMobile,
+  validateMeaningfulName,
+  validateMeaningfulText,
+} from '@/lib/validation';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea, Label } from '@/components/ui/input';
 
@@ -36,18 +43,53 @@ export function ContactClient() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const nextErrors: Record<string, string> = {};
-    if (!formData.name.trim()) nextErrors.name = copy.booking.errName;
-    const digits = formData.phone.replace(/\D/g, '').slice(-10);
-    if (!/^[6-9]\d{9}$/.test(digits)) nextErrors.phone = copy.booking.errPhone;
-    if (!formData.message.trim()) {
-      nextErrors.message =
-        lang === 'hi'
-          ? 'कृपया अपनी गाड़ी की समस्या या सवाल लिखें।'
-          : 'Please describe your inquiry or vehicle concern.';
+    collectFieldError(
+      nextErrors,
+      'name',
+      validateMeaningfulName(formData.name, { labelEn: 'Full name', labelHi: 'पूरा नाम', lang }),
+    );
+    collectFieldError(
+      nextErrors,
+      'phone',
+      validateIndianMobile(formData.phone, { required: true, lang }),
+    );
+    if (formData.carModel.trim()) {
+      collectFieldError(
+        nextErrors,
+        'carModel',
+        validateMeaningfulText(formData.carModel, {
+          labelEn: 'Car model',
+          labelHi: 'गाड़ी का मॉडल',
+          minLen: 2,
+          maxLen: 80,
+          minLetters: 1,
+          lang,
+        }),
+      );
     }
+    collectFieldError(
+      nextErrors,
+      'message',
+      validateMeaningfulText(formData.message, {
+        labelEn: 'Enquiry message',
+        labelHi: 'संदेश / गाड़ी की समस्या',
+        minLen: 5,
+        maxLen: 1000,
+        minLetters: 2,
+        lang,
+      }),
+    );
 
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidElement(nextErrors, {
+        name: 'contact-name',
+        phone: 'contact-phone',
+        carModel: 'contact-car',
+        message: 'contact-message',
+      });
+      return;
+    }
     setSubmitted(true);
   };
 
@@ -125,17 +167,27 @@ export function ContactClient() {
                     {copy.locationSection.contactLabel}
                   </h2>
 
-                  {WORKSHOP_CONFIG.hasVerifiedPhone ? (
-                    <a
-                      href={`tel:${WORKSHOP_CONFIG.phone.replace(/\s+/g, '')}`}
-                      className="inline-flex items-center gap-1.5 font-bold text-[#10243A] hover:text-[#EA580C]"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-[#EA580C]" aria-hidden="true" />
-                      <span>{WORKSHOP_CONFIG.phone}</span>
-                    </a>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-3">
+                  <div className="space-y-2.5">
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                        {lang === 'hi'
+                          ? `मैनेजर (${SRM_BRAND.managerName})`
+                          : `Manager (${SRM_BRAND.managerName})`}
+                      </p>
+                      <a
+                        href={`tel:${WORKSHOP_CONFIG.phone.replace(/\s+/g, '')}`}
+                        className="inline-flex items-center gap-1.5 font-bold text-[#10243A] hover:text-[#EA580C]"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-[#EA580C]" aria-hidden="true" />
+                        <span>{WORKSHOP_CONFIG.phone}</span>
+                      </a>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                        {lang === 'hi' ? 'ओनर संपर्क नंबर' : 'Owner Contact Numbers'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                         <a
                           href={SRM_BRAND.primaryTelHref}
                           className="inline-flex items-center gap-1.5 font-bold text-[#10243A] hover:text-[#EA580C]"
@@ -151,28 +203,8 @@ export function ContactClient() {
                           <span>{SRM_BRAND.secondaryPhoneDisplay}</span>
                         </a>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <a
-                          href={SRM_BRAND.primaryWhatsAppHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#15803D] font-bold px-3 py-1.5 text-xs transition-colors"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>WhatsApp {SRM_BRAND.primaryPhone}</span>
-                        </a>
-                        <a
-                          href={SRM_BRAND.secondaryWhatsAppHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#15803D] font-bold px-3 py-1.5 text-xs transition-colors"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>WhatsApp {SRM_BRAND.secondaryPhone}</span>
-                        </a>
-                      </div>
                     </div>
-                  )}
+                  </div>
 
                   {WORKSHOP_CONFIG.hasVerifiedWhatsapp && (
                     <div>
@@ -205,6 +237,7 @@ export function ContactClient() {
                 <div className="relative aspect-[16/10] w-full overflow-hidden">
                   <Image
                     src="/images/workshop/workshop-entrance.webp"
+                    data-srm-photo="workshop-entrance"
                     alt={
                       lang === 'hi'
                         ? 'श्री राम मोटर्स मुख्य प्रवेश द्वार'
@@ -219,6 +252,7 @@ export function ContactClient() {
                 <div className="relative aspect-[16/10] w-full overflow-hidden">
                   <Image
                     src="/images/workshop/customer-lounge-store.webp"
+                    data-srm-photo="customer-lounge-store"
                     alt={
                       lang === 'hi'
                         ? 'श्री राम मोटर्स कस्टमर लाउंज व ऑफिस'
@@ -367,7 +401,11 @@ export function ContactClient() {
                       name="carModel"
                       placeholder={copy.booking.modelPlaceholder}
                       value={formData.carModel}
-                      onChange={(e) => setFormData({ ...formData, carModel: e.target.value })}
+                      error={errors.carModel}
+                      onChange={(e) => {
+                        setFormData({ ...formData, carModel: e.target.value });
+                        if (errors.carModel) setErrors({ ...errors, carModel: '' });
+                      }}
                       className="min-h-[48px]"
                     />
                   </div>

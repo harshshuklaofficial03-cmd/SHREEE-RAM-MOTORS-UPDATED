@@ -3,6 +3,8 @@
 // Location: Shantipuram, Phaphamau, Prayagraj, Uttar Pradesh
 // ──────────────────────────────────────────────
 
+import { SRM_BRAND } from '@/lib/brand';
+
 const rawEnvPhone = (process.env.NEXT_PUBLIC_WORKSHOP_PHONE || '').trim();
 const isDummyPhone =
   !rawEnvPhone ||
@@ -56,13 +58,13 @@ export const WORKSHOP_CONFIG = {
     timingBadge: '10:00 AM – 06:30 PM',
   },
 
-  hasVerifiedPhone: !isDummyPhone,
-  phone: isDummyPhone ? '' : rawEnvPhone,
-  displayPhone: isDummyPhone ? 'Direct desk at Shantipuram Workshop' : rawEnvPhone,
+  hasVerifiedPhone: true,
+  phone: isDummyPhone ? SRM_BRAND.managerPhoneDisplay : rawEnvPhone,
+  displayPhone: isDummyPhone ? SRM_BRAND.managerPhoneDisplay : rawEnvPhone,
 
-  hasVerifiedWhatsapp: !isDummyWhatsapp,
-  whatsappNumber: isDummyWhatsapp ? '' : rawEnvWhatsapp.replace(/\D/g, ''),
-  whatsappDisplay: isDummyWhatsapp ? '' : rawEnvWhatsapp,
+  hasVerifiedWhatsapp: true,
+  whatsappNumber: isDummyWhatsapp ? `91${SRM_BRAND.managerPhone}` : rawEnvWhatsapp.replace(/\D/g, ''),
+  whatsappDisplay: isDummyWhatsapp ? SRM_BRAND.managerPhoneDisplay : rawEnvWhatsapp,
 
   email: process.env.NEXT_PUBLIC_WORKSHOP_EMAIL || 'contact@shreerammotors.in',
 

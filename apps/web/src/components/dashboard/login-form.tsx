@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SrmLogoHorizontal } from '@/components/brand/srm-brand';
 import { canRoleAccessPath, type UserRole } from '@/lib/auth/permissions';
 import { WORKSHOP_CONFIG } from '@/lib/config';
+import { validateEmailAddress } from '@/lib/validation';
 
 export type LoginPortal = 'ALL' | 'OWNER' | 'SUPERVISOR';
 
@@ -85,6 +86,7 @@ export function DashboardLoginForm({
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const meta = PORTAL_META[portal];
 
   const selectDemoRole = (role: 'OWNER' | 'SUPERVISOR') => {
@@ -100,17 +102,33 @@ export function DashboardLoginForm({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+
+    const emailRes = validateEmailAddress(email, { required: true });
+    const nextFieldErrors: { email?: string; password?: string } = {};
+    if (!emailRes.valid && emailRes.error) nextFieldErrors.email = emailRes.error;
+    if (!password.trim()) nextFieldErrors.password = 'Please enter your staff password.';
+    setFieldErrors(nextFieldErrors);
+    if (nextFieldErrors.email) {
+      document.getElementById('login-email')?.focus();
+      return;
+    }
+    if (nextFieldErrors.password) {
+      document.getElementById('login-password')?.focus();
+      return;
+    }
+
     setIsLoading(true);
 
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, portal }),
+        body: JSON.stringify({ email: emailRes.value, password, portal }),
       });
 
       const data = await response.json();
       if (!response.ok || !data.success) {
+        if (data.error?.fields) setFieldErrors(data.error.fields);
         setErrorMsg(
           data.error?.message || 'Invalid credentials. Please verify your email and password.',
         );
@@ -213,20 +231,30 @@ export function DashboardLoginForm({
               </div>
             )}
 
-            <form onSubmit={handleLogin} className="space-y-4">
+            <form onSubmit={handleLogin} noValidate className="space-y-4">
               <div>
                 <Label htmlFor="login-email">Staff Email Address</Label>
                 <div className="relative mt-1">
                   <Mail
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3 top-[21px] -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
                   />
                   <Input
                     id="login-email"
                     type="email"
+                    autoComplete="username"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    error={fieldErrors.email}
+                    onBlur={() => {
+                      if (!email) return;
+                      const res = validateEmailAddress(email, { required: true });
+                      setFieldErrors((prev) => ({ ...prev, email: res.valid ? undefined : res.error }));
+                    }}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    }}
                     placeholder={meta.placeholderEmail}
                     className="pl-9"
                   />
@@ -237,15 +265,20 @@ export function DashboardLoginForm({
                 <Label htmlFor="login-password">Password</Label>
                 <div className="relative mt-1">
                   <Lock
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3 top-[21px] -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
                   />
                   <Input
                     id="login-password"
                     type="password"
+                    autoComplete="current-password"
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    error={fieldErrors.password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    }}
                     placeholder="Enter staff password"
                     className="pl-9"
                   />

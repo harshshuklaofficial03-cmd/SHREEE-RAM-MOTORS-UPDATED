@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/session';
+import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import {
   approveAndLockPayroll,
@@ -23,7 +24,7 @@ function handleError(error: unknown) {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAuth(['OWNER']);
+  const auth = await requireAuth(['OWNER'], PERMISSIONS.STAFF_SALARIES_MANAGE);
   if ('errorResponse' in auth) return auth.errorResponse;
   try {
     const { searchParams } = new URL(request.url);
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireAuth(['OWNER']);
+  const auth = await requireAuth(['OWNER'], PERMISSIONS.STAFF_SALARIES_MANAGE);
   if ('errorResponse' in auth) return auth.errorResponse;
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') {

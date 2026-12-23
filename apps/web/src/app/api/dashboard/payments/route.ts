@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth/session';
 import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import type { WorkshopPaymentDto } from '@/lib/domain-types';
+import { apiValidationError, collectFieldError, validateMeaningfulName } from '@/lib/validation';
 import {
   listDashboardPayments,
   recordDashboardPayment,
@@ -51,30 +52,36 @@ export async function POST(request: NextRequest) {
 
   const invoiceNumber =
     typeof body.invoiceNumber === 'string' ? body.invoiceNumber.trim().toUpperCase() : '';
-  const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
-  const amountPaise = Math.max(0, Math.round(Number(body.amountPaise) || 0));
-  const methodRaw = typeof body.paymentMethod === 'string' ? body.paymentMethod.toUpperCase() : 'UPI';
-  const paymentMethod = ALLOWED_METHODS.has(methodRaw as WorkshopPaymentDto['paymentMethod'])
-    ? (methodRaw as WorkshopPaymentDto['paymentMethod'])
-    : 'UPI';
+  const customerRes = validateMeaningfulName(body.customerName, {
+    labelEn: 'Customer name',
+    minLen: 2,
+    maxLen: 100,
+  });
+  const rawPaise = body.amountPaise;
+  const methodRaw = typeof body.paymentMethod === 'string' ? body.paymentMethod.trim().toUpperCase() : 'UPI';
+
+  const fieldErrors: Record<string, string> = {};
+  if (!invoiceNumber || invoiceNumber.length > 60) {
+    fieldErrors.invoiceNumber = 'Invoice number is required.';
+  }
+  collectFieldError(fieldErrors, 'customerName', customerRes);
+  if (typeof rawPaise !== 'number' || !Number.isSafeInteger(rawPaise) || rawPaise <= 0 || rawPaise > 100000000) {
+    fieldErrors.amountPaise = 'Collected amount must be greater than ₹0.';
+  }
+  if (!ALLOWED_METHODS.has(methodRaw as WorkshopPaymentDto['paymentMethod'])) {
+    fieldErrors.paymentMethod = 'Select a valid payment method (UPI, CASH, CARD, NET_BANKING).';
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const paymentMethod = methodRaw as WorkshopPaymentDto['paymentMethod'];
+  const amountPaise = rawPaise as number;
+  const customerName = customerRes.value;
   const transactionReference =
     typeof body.transactionReference === 'string' && body.transactionReference.trim()
-      ? body.transactionReference.trim()
+      ? body.transactionReference.trim().slice(0, 100)
       : `${paymentMethod}-${Date.now().toString().slice(-6)}`;
-
-  if (!invoiceNumber || !customerName || amountPaise <= 0) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Invoice number, customer name, and valid amount are required',
-        },
-      },
-      { status: 400 },
-    );
-  }
 
   try {
     const created = await recordDashboardPayment(

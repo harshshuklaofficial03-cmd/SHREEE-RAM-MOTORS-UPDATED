@@ -3,6 +3,13 @@ import { requireAuth } from '@/lib/auth/session';
 import { PERMISSIONS } from '@/lib/auth/permissions';
 import { toApiErrorResponse } from '@/lib/db/mongodb';
 import {
+  apiValidationError,
+  collectFieldError,
+  validateIntegerInput,
+  validateMeaningfulName,
+  validateMeaningfulText,
+} from '@/lib/validation';
+import {
   consumeDashboardInventoryItem,
   createDashboardInventoryItem,
   listDashboardInventory,
@@ -47,25 +54,57 @@ export async function POST(request: NextRequest) {
 
   const barcode = typeof body.barcode === 'string' ? body.barcode.trim().slice(0, 100) : '';
   const partNumber = typeof body.partNumber === 'string' ? body.partNumber.trim().toUpperCase() : '';
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Filters';
-  const quantityInStock = Math.max(0, Math.floor(Number(body.quantityInStock) || 0));
-  const reorderLevel = Math.max(1, Math.floor(Number(body.reorderLevel) || 5));
-  const unitPricePaise = Math.max(0, Math.round(Number(body.unitPricePaise) || 0));
-  const costPricePaise = Math.max(0, Math.round(Number(body.costPricePaise) || 0));
-  const supplier = typeof body.supplier === 'string' ? body.supplier.trim() : 'Primary Vendor';
-  const shelfLocation = typeof body.shelfLocation === 'string' ? body.shelfLocation.trim() : 'Rack A-1';
+  const nameRes = validateMeaningfulText(body.name, {
+    labelEn: 'Part description',
+    minLen: 2,
+    maxLen: 120,
+    minLetters: 1,
+  });
+  const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 60) : 'Filters';
+  const qtyRes = validateIntegerInput(
+    body.quantityInStock === undefined || body.quantityInStock === '' ? 0 : body.quantityInStock,
+    { labelEn: 'Initial stock quantity', min: 0, max: 0, required: false },
+  );
+  const reorderRes = validateIntegerInput(
+    body.reorderLevel === undefined || body.reorderLevel === '' ? 5 : body.reorderLevel,
+    { labelEn: 'Reorder level', min: 1, max: 100000, required: false },
+  );
+  const rawSell = body.unitPricePaise;
+  const rawCost = body.costPricePaise === undefined ? 0 : body.costPricePaise;
+  const supplierRaw = typeof body.supplier === 'string' && body.supplier.trim() ? body.supplier : 'Primary Vendor';
+  const supplierRes = validateMeaningfulName(supplierRaw, {
+    labelEn: 'Supplier name',
+    minLen: 2,
+    maxLen: 120,
+  });
+  const shelfLocation = typeof body.shelfLocation === 'string' && body.shelfLocation.trim()
+    ? body.shelfLocation.trim().slice(0, 60)
+    : 'Rack A-1';
 
-  if (!partNumber || !name || unitPricePaise <= 0) {
-    return NextResponse.json(
-      {
-        success: false,
-        data: null,
-        error: { code: 'VALIDATION_FAILED', message: 'Part number, name, and selling price are required' },
-      },
-      { status: 400 },
-    );
+  const fieldErrors: Record<string, string> = {};
+  if (!partNumber || partNumber.length > 60 || !/^[A-Z0-9._\-/]+$/.test(partNumber)) {
+    fieldErrors.partNumber = 'Enter a valid alphanumeric part number / SKU (no spaces).';
   }
+  collectFieldError(fieldErrors, 'name', nameRes);
+  collectFieldError(fieldErrors, 'quantityInStock', qtyRes);
+  collectFieldError(fieldErrors, 'reorderLevel', reorderRes);
+  collectFieldError(fieldErrors, 'supplier', supplierRes);
+  if (typeof rawSell !== 'number' || !Number.isSafeInteger(rawSell) || rawSell <= 0 || rawSell > 100000000) {
+    fieldErrors.unitPricePaise = 'Customer selling price must be greater than ₹0.';
+  }
+  if (typeof rawCost !== 'number' || !Number.isSafeInteger(rawCost) || rawCost < 0 || rawCost > 100000000) {
+    fieldErrors.costPricePaise = 'Purchase cost cannot be negative.';
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    return apiValidationError(fieldErrors);
+  }
+
+  const quantityInStock = qtyRes.value;
+  const reorderLevel = reorderRes.value;
+  const unitPricePaise = rawSell as number;
+  const costPricePaise = rawCost as number;
+  const name = nameRes.value;
+  const supplier = supplierRes.value;
 
   try {
     const created = await createDashboardInventoryItem(
@@ -117,11 +156,23 @@ export async function PATCH(request: NextRequest) {
       const auth = await requireAuth(['OWNER', 'SUPERVISOR'], PERMISSIONS.INVENTORY_CONSUME);
       if ('errorResponse' in auth) return auth.errorResponse;
 
-      const qty = Math.max(1, Math.floor(Number(body.quantity) || 1));
+      const qtyRes = validateIntegerInput(body.quantity, {
+        labelEn: 'Consume quantity',
+        min: 1,
+        max: 10000,
+        required: true,
+      });
+      if (!qtyRes.valid) {
+        return apiValidationError({ quantity: qtyRes.error || 'Enter a valid quantity.' });
+      }
+      const qty = qtyRes.value;
       const jobCardNumber =
         typeof body.jobCardNumber === 'string' && body.jobCardNumber.trim()
           ? body.jobCardNumber.trim()
-          : 'Workshop Floor';
+          : '';
+      if (!jobCardNumber) {
+        return apiValidationError({ jobCardNumber: 'Job card number is required to issue stock.' });
+      }
 
       const updated = await consumeDashboardInventoryItem(
         { id, quantity: qty, jobCardNumber },
@@ -134,6 +185,21 @@ export async function PATCH(request: NextRequest) {
     if ('errorResponse' in auth) return auth.errorResponse;
     if ('quantityInStock' in body || Number(body.addStock) > 0) {
       throw new WorkshopOperationError(409, 'RECEIPT_REQUIRED', 'Use a confirmed purchase receipt to add stock');
+    }
+
+    const patchErrors: Record<string, string> = {};
+    if (body.costPricePaise !== undefined) {
+      if (typeof body.costPricePaise !== 'number' || !Number.isSafeInteger(body.costPricePaise) || body.costPricePaise < 0 || body.costPricePaise > 100000000) {
+        patchErrors.costPricePaise = 'Purchase cost cannot be negative.';
+      }
+    }
+    if (body.unitPricePaise !== undefined) {
+      if (typeof body.unitPricePaise !== 'number' || !Number.isSafeInteger(body.unitPricePaise) || body.unitPricePaise <= 0 || body.unitPricePaise > 100000000) {
+        patchErrors.unitPricePaise = 'Customer selling price must be greater than ₹0.';
+      }
+    }
+    if (Object.keys(patchErrors).length > 0) {
+      return apiValidationError(patchErrors);
     }
 
     const updated = await updateDashboardInventoryItem(
